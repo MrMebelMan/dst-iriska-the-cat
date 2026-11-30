@@ -22,3 +22,11 @@ AddPrefabPostInit("forest", function(inst)
         inst:AddComponent("iriskaspawner")
     end
 end)
+
+-- the game offers Pet only to a critter's leader; Iriska is everyone's cat
+AddComponentAction("SCENE", "crittertraits", function(inst, doer, actions, right)
+    if not right and inst:HasTag("iriska") and doer:HasTag("player")
+        and (inst.replica.follower == nil or inst.replica.follower:GetLeader() ~= doer) then
+        table.insert(actions, GLOBAL.ACTIONS.PET)
+    end
+end)

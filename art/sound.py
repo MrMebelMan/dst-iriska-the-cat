@@ -87,5 +87,5 @@ def compile_project(fdp: Path, out_dir: Path) -> None:
     WINEPREFIX.mkdir(parents=True, exist_ok=True)
     env = dict(os.environ, WINEPREFIX=str(WINEPREFIX), WINEDEBUG="-all", WINEDLLOVERRIDES="mscoree,mshtml=")
     cmd = ["wine", str(DESIGNER), "-pc", "-b", winpath(out_dir), winpath(fdp)]
-    subprocess.run(cmd, env=env, check=True)
+    subprocess.run(cmd, env=env, check=True, cwd=WINEPREFIX)
     shutil.rmtree(out_dir / ".fsbcache", ignore_errors=True)

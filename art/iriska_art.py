@@ -62,6 +62,10 @@ FACE_SYMBOLS = (
 )  # placed closer to the head anchor by the head's scale, in every anim frame
 TAIL_SYMBOLS = ("catcoon_tail", "catcoon_tail_flick")
 TAIL_WRAPPED = {("catcoon_tail", 3)}  # sleep_loop: tail wrapped around the front, base hooks back onto the body
+TAIL_PUFF = {("catcoon_tail", 1): 1.9}  # bristled combat tail, drawn by Kittington as a wide brush overlapping the body
+TAIL_TRIM = {
+    ("catcoon_tail", 1): 0.3
+}  # share of the traced tail cut from the base so it starts at the body, not the ground
 TAIL_HOLD = {0: 1}  # frame 0 is the long idle hold; draw it exactly like frame 1 so the swish starts without a jump
 TAIL_ANIMATED = {
     "catcoon_tail_flick"
@@ -361,6 +365,9 @@ def cmd_tail(args):
             part = cut_part(atlas, f)
             origin = np.array((f.bbox[0] - part.width / 2, f.bbox[1] - part.height / 2))
             ln = tail.part_centreline(part, -origin, symbol in TAIL_ANIMATED)
+            trim = TAIL_TRIM.get((symbol, f.framenum))
+            if trim and len(ln) >= 4:
+                ln = ln[int(trim * len(ln)) :]
             if len(ln) >= 4 and (symbol, f.framenum) in TAIL_WRAPPED:
                 cut = int(0.3 * len(ln))
                 ln = tail.curl_base(ln[cut:], -origin, 0.4 * tail.STEP * len(ln))
@@ -380,7 +387,7 @@ def cmd_tail(args):
                 raw[pos[hold]] = raw[pos[src]]
         for f, line in zip(fs, raw, strict=True):
             rel = Path(symbol) / f"{symbol}-{f.framenum}.png"
-            res = tail.skin(line, prof, args.puff, ref_len)
+            res = tail.skin(line, prof, args.puff * TAIL_PUFF.get((symbol, f.framenum), 1.0), ref_len)
             if res is None:
                 print(f"  no centreline for {rel}, left as is")
                 continue

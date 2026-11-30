@@ -2,8 +2,21 @@ require "behaviours/follow"
 require "behaviours/wander"
 require "behaviours/faceentity"
 require "behaviours/panic"
+require "behaviours/leash"
 
 local WANDER_HOME_DIST = 8
+
+local OWNER_IDLE_GRACE = 5         -- seconds the leader must stand still before she roams
+local ROAM_TARGET_DIST = 6
+local ROAM_MAX_DIST = 9
+local ROAM_WANDER_DIST = 6
+local AFFECTION_CHECK_PERIOD = 4
+
+local POUNCE_FIND_DIST = 8
+local POUNCE_REACH = 2.5
+local POUNCE_COOLDOWN = 45
+local PREY_ONEOF_TAGS = {"butterfly", "bird"}
+local PREY_CANT_TAGS = {"INLIMBO"}
 
 local TARGET_FOLLOW_DIST = 4
 local MAX_FOLLOW_DIST = 4.5
@@ -27,6 +40,54 @@ end
 
 local function KeepFaceTargetFn(inst, target)
     return GetOwner(inst) == target
+end
+
+local function OwnerIsIdle(self)
+    local owner = GetOwner(self.inst)
+    if owner == nil then
+        return true
+    end
+    if owner.components.locomotor ~= nil and owner.components.locomotor:WantsToMoveForward() then
+        self.ownermovetime = GetTime()
+    end
+    return GetTime() - (self.ownermovetime or 0) > OWNER_IDLE_GRACE
+end
+
+local function GetOwnerPos(inst)
+    local owner = GetOwner(inst)
+    return owner ~= nil and owner:GetPosition() or nil
+end
+
+local function FindPrey(self)
+    if self.inst.sg:HasStateTag("busy") or GetTime() < (self.nextpouncetime or 0) then
+        return false
+    end
+    if self.prey == nil or not self.prey:IsValid() or self.prey:IsInLimbo() then
+        self.prey = FindEntity(self.inst, POUNCE_FIND_DIST, nil, nil, PREY_CANT_TAGS, PREY_ONEOF_TAGS)
+    end
+    return self.prey ~= nil
+end
+
+local function GetPreyPos(self)
+    return self.prey ~= nil and self.prey:IsValid() and self.prey:GetPosition() or nil
+end
+
+local function Pounce(self)
+    self.nextpouncetime = GetTime() + POUNCE_COOLDOWN
+    local prey = self.prey
+    self.prey = nil
+    if prey ~= nil and prey:IsValid() and not self.inst.sg:HasStateTag("busy") then
+        self.inst.sg:GoToState("playful", prey)
+    end
+end
+
+-- non-blocking affection check, so she can roam while near her leader
+local function WantsAffection(self)
+    if GetTime() < (self.nextaffectiontime or 0) then
+        return false
+    end
+    self.nextaffectiontime = GetTime() + AFFECTION_CHECK_PERIOD
+    return OwnerIsClose(self.inst) and self.inst:IsAffectionate()
 end
 
 local function OwnerIsClose(inst)
@@ -217,17 +278,28 @@ function IriskaBrain:OnStart()
                             StandStill(self.inst),
                         },
                     }),
-                Follow(self.inst, function() return GetOwner(self.inst) end, 0, TARGET_FOLLOW_DIST, MAX_FOLLOW_DIST),
-                FailIfRunningDecorator(FaceEntity(self.inst, GetOwner, KeepFaceTargetFn)),
-                WhileNode(function() return OwnerIsClose(self.inst) and self.inst:IsAffectionate() end, "Affection",
-                    SequenceNode{
-                        WaitNode(4),
-                        DoAction(self.inst, LoveOwner),
+                WhileNode(function() return not OwnerIsIdle(self) end, "Owner Moving",
+                    Follow(self.inst, function() return GetOwner(self.inst) end, 0, TARGET_FOLLOW_DIST, MAX_FOLLOW_DIST)),
+                Follow(self.inst, function() return GetOwner(self.inst) end, 0, ROAM_TARGET_DIST, ROAM_MAX_DIST),
+                WhileNode(function() return FindPrey(self) end, "Pounce",
+                    PriorityNode{
+                        Leash(self.inst, function() return GetPreyPos(self) end, POUNCE_REACH, POUNCE_REACH, true),
+                        ActionNode(function() Pounce(self) end),
                     }),
+                WhileNode(function() return WantsAffection(self) end, "Affection",
+                    DoAction(self.inst, LoveOwner)),
+                WhileNode(function() return OwnerIsIdle(self) end, "Roam Near Owner",
+                    Wander(self.inst, GetOwnerPos, ROAM_WANDER_DIST)),
+                FailIfRunningDecorator(FaceEntity(self.inst, GetOwner, KeepFaceTargetFn)),
                 StandStill(self.inst),
             }),
 
-        -- nobody has fed her yet (or her player left): stay around home
+        -- nobody has fed her yet (or her player left): hunt butterflies and stay around home
+        WhileNode(function() return FindPrey(self) end, "Pounce",
+            PriorityNode{
+                Leash(self.inst, function() return GetPreyPos(self) end, POUNCE_REACH, POUNCE_REACH, true),
+                ActionNode(function() Pounce(self) end),
+            }),
         Wander(self.inst, function() return self.inst.components.knownlocations:GetLocation("home") end, WANDER_HOME_DIST),
     }, .25)
     self.bt = BT(self.inst, root)

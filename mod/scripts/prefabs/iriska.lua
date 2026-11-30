@@ -12,6 +12,12 @@ local assets =
 local WAKE_TO_FOLLOW_DISTANCE = 6
 local SLEEP_NEAR_LEADER_DISTANCE = 5
 
+local NAP_CHECK_PERIOD = 20
+local NAP_CHANCE = 0.3
+local NAP_COOLDOWN = 240
+local NAP_MIN, NAP_MAX = 30, 90
+local NAP_NEAR_LEADER = 5
+
 local HUNGRY_PERISH_PERCENT = 0.5
 local STARVING_PERISH_PERCENT = 0.2
 
@@ -24,8 +30,15 @@ local function IsLeaderSleeping(inst)
     return leader ~= nil and leader:HasTag("sleeping")
 end
 
+local function IsNapping(inst)
+    return inst._napuntil ~= nil and GetTime() < inst._napuntil
+end
+
 local function ShouldWakeUp(inst)
     local leader = GetLeader(inst)
+    if IsNapping(inst) and (leader == nil or inst.components.follower:IsNearLeader(WAKE_TO_FOLLOW_DISTANCE)) then
+        return StandardWakeChecks(inst)
+    end
     if leader == nil then
         return DefaultWakeTest(inst)
     end
@@ -34,6 +47,9 @@ end
 
 local function ShouldSleep(inst)
     local leader = GetLeader(inst)
+    if IsNapping(inst) then
+        return StandardSleepChecks(inst)
+    end
     if leader == nil then
         return DefaultSleepTest(inst)
     end
@@ -87,6 +103,24 @@ end
 
 local function IsSuperCute(inst)
     return true
+end
+
+local function LeaderIsIdle(leader)
+    return leader.components.locomotor == nil or not leader.components.locomotor:WantsToMoveForward()
+end
+
+-- daytime nap when nobody needs her: no leader, or the leader is standing next to her
+local function TryNap(inst)
+    if TheWorld.state.isnight or inst.components.sleeper:IsAsleep() or inst.sg:HasStateTag("busy")
+        or GetTime() - (inst._lastnap or -NAP_COOLDOWN) < NAP_COOLDOWN or math.random() > NAP_CHANCE then
+        return
+    end
+    local leader = GetLeader(inst)
+    if leader ~= nil and not (inst.components.follower:IsNearLeader(NAP_NEAR_LEADER) and LeaderIsIdle(leader)) then
+        return
+    end
+    inst._lastnap = GetTime()
+    inst._napuntil = GetTime() + GetRandomMinMax(NAP_MIN, NAP_MAX)
 end
 
 local function RememberHome(inst)
@@ -183,6 +217,7 @@ local function fn()
     inst:SetStateGraph("SGiriska")
 
     inst:DoTaskInTime(0, RememberHome)
+    inst:DoPeriodicTask(NAP_CHECK_PERIOD, TryNap, math.random() * NAP_CHECK_PERIOD)
 
     return inst
 end

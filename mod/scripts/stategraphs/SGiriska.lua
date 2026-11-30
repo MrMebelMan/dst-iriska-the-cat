@@ -1,6 +1,11 @@
 require("stategraphs/commonstates")
 require("stategraphs/SGcritter_common")
 
+local EMOTE_CHANCE = 0.25
+local EMOTE_CHANCE_PLAYFUL = 0.35
+local EMOTE_DELAY = 15
+local EMOTE_DELAY_PLAYFUL = 10
+
 local actionhandlers =
 {
 }
@@ -39,9 +44,80 @@ local emotes =
 			TimeEvent(58*FRAMES, function(inst) inst.SoundEmitter:PlaySound("dontstarve_DLC001/creatures/together/kittington/emote_lick") end),
 		},
 	},
+	{ anim="emote_cute",
+      timeline=
+ 		{
+			TimeEvent(7*FRAMES, function(inst) inst.SoundEmitter:PlaySound("dontstarve_DLC001/creatures/together/kittington/emote") end),
+			TimeEvent(26*FRAMES, function(inst) inst.SoundEmitter:PlaySound("dontstarve_DLC001/creatures/together/kittington/emote") end),
+		},
+	},
 }
 
-SGCritterStates.AddIdle(states, #emotes)
+local function PlayIdle(inst)
+	inst.AnimState:PlayAnimation("idle_loop")
+end
+
+-- SGCritterStates.AddIdle (SGcritter_common) with more frequent emotes
+table.insert(states, State{
+	name = "idle",
+	tags = { "idle", "canrotate" },
+
+	onenter = function(inst, pushanim)
+		if inst.components.locomotor ~= nil then
+			inst.components.locomotor:StopMoving()
+		end
+
+		local curtime = GetTime()
+		local playful = inst.components.crittertraits:IsDominantTrait("playful")
+
+		if inst.sg.mem.queuenewdominanttraitemote or inst.sg.mem.queuecraftyemote then
+			inst.sg.mem.queuenewdominanttraitemote = nil
+			inst.sg.mem.queuecraftyemote = nil
+			inst.sg.mem.prevemotetime = curtime
+			inst.sg:GoToState("emote_cute")
+		elseif inst.sg.mem.avoidingcombat and inst.components.crittertraits:IsDominantTrait("combat") then
+			if curtime - (inst.sg.mem.prevemotetime or 0) > TUNING.CRITTER_DOMINANTTRAIT_COMBAT_EMOTE_DELAY then
+				inst.sg.mem.prevemotetime = curtime
+				inst.sg:GoToState("combat_pre")
+			else
+				PlayIdle(inst)
+			end
+		elseif inst.sg.mem.queuedplayfultarget ~= nil then
+			inst.sg.mem.prevemotetime = curtime
+			inst.sg.mem.prevplayfultime = curtime
+			inst.sg:GoToState("playful", inst.sg.mem.queuedplayfultarget)
+			inst.sg.mem.queuedplayfultarget = nil
+		else
+			local r = math.random()
+			if r <= inst:GetPeepChance() then
+				inst.sg:GoToState("hungry")
+			elseif r <= (playful and EMOTE_CHANCE_PLAYFUL or EMOTE_CHANCE)
+				and curtime - (inst.sg.mem.prevemotetime or 0) > (playful and EMOTE_DELAY_PLAYFUL or EMOTE_DELAY) then
+				inst.sg.mem.prevemotetime = curtime
+				if inst.sg.mem.avoidingcombat then
+					inst.sg:GoToState("combat_pre")
+				else
+					inst.sg:GoToState("emote_"..math.random(#emotes))
+					local leader = inst.components.follower and inst.components.follower:GetLeader()
+					if leader then
+						leader:PushEvent("critter_doemote", { critter = inst })
+					end
+				end
+			else
+				PlayIdle(inst)
+			end
+		end
+	end,
+
+	events =
+	{
+		EventHandler("animover", function(inst)
+			if inst.AnimState:AnimDone() then
+				inst.sg:GoToState("idle")
+			end
+		end),
+	},
+})
 SGCritterStates.AddRandomEmotes(states, emotes)
 SGCritterStates.AddEmote(states, "cute",
 		{

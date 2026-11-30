@@ -182,11 +182,25 @@ def read_build(data: bytes) -> Build:
     return Build(version, name, atlases, symbols, names)
 
 
-def rename_build(data: bytes, new_name: str) -> bytes:
-    """Return build.bin bytes with only the build name replaced."""
-    (n,) = struct.unpack_from("<I", data, 16)
-    enc = new_name.encode()
-    return data[:16] + struct.pack("<I", len(enc)) + enc + data[20 + n :]
+def write_build(b: Build) -> bytes:
+    def string(s: str) -> bytes:
+        enc = s.encode()
+        return struct.pack("<I", len(enc)) + enc
+
+    out = [b"BILD", struct.pack("<III", b.version, len(b.symbols), sum(len(fs) for fs in b.symbols.values()))]
+    out += [string(b.name), struct.pack("<I", len(b.atlases))] + [string(a) for a in b.atlases]
+    verts: list[Vertex] = []
+    for h, fs in b.symbols.items():
+        out.append(struct.pack("<II", h, len(fs)))
+        for f in fs:
+            out.append(struct.pack("<II4fII", f.framenum, f.duration, *f.bbox, len(verts), len(f.verts)))
+            verts += f.verts
+    out.append(struct.pack("<I", len(verts)))
+    out += [struct.pack("<6f", v.x, v.y, v.z, v.u, v.v, v.w) for v in verts]
+    if b.names:
+        out.append(struct.pack("<I", len(b.names)))
+        out += [struct.pack("<I", h) + string(n) for h, n in b.names.items()]
+    return b"".join(out)
 
 
 # anim.bin

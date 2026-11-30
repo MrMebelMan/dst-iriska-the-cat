@@ -3,6 +3,7 @@
 import argparse
 import base64
 import bisect
+import copy
 import html
 import io
 import mimetypes
@@ -12,6 +13,7 @@ import zipfile
 from pathlib import Path
 
 from PIL import Image, ImageChops, ImageDraw, ImageFilter
+from PIL.PngImagePlugin import PngInfo
 
 import klei
 
@@ -38,6 +40,11 @@ CANVAS = 1024
 FILL = 0.8
 FIT_ALPHA = 32
 CORE_ALPHA = 200
+SYMBOL_SCALE = {"nose": 1.4, "catcoon_tail": 1.2, "catcoon_tail_flick": 1.2}  # around each part's anchor
+TAIL_SYMBOLS = ("catcoon_tail", "catcoon_tail_flick")
+TAIL_STRIP = WORK / "iriska" / "tail_strip.png"
+TAIL_PROMPT = ROOT / "tail_prompt.txt"
+STRIP_SIZE = (1536, 1024)
 CORE_ONLY = {"eye"}  # Kittington's glow halo is not part of the shape
 PHOTO_EXT = {".png", ".jpg", ".jpeg", ".webp"}
 MAX_API_IMAGES = 16
@@ -57,6 +64,44 @@ def load_build(args):
     if build.atlases != ["atlas-0.tex"]:
         sys.exit(f"expected a single atlas-0.tex, got {build.atlases}")
     return raw, build, klei.read_ktex(z.read("atlas-0.tex"))
+
+
+def local_rect(rel: Path):
+    """Part box (x0, y0, x1, y1) in build space for parts drawn outside Kittington's outline, else None."""
+    src = NEW_PARTS / rel
+    if not src.exists():
+        return None
+    text = Image.open(src).text.get("local_rect")
+    return tuple(float(c) for c in text.split(",")) if text else None
+
+
+def requad(f, rect, aw, ah):
+    """Replace a frame's triangles with one quad covering its whole atlas region, drawn at `rect`."""
+    ax0, ay0, ax1, ay1 = f.atlas_rect(aw, ah)
+    u0, u1, v0, v1 = ax0 / aw, ax1 / aw, ay0 / ah, ay1 / ah
+    x0, y0, x1, y1 = rect
+    z, w = f.verts[0].z, f.verts[0].w
+    tl, tr = klei.Vertex(x0, y0, z, u0, v1, w), klei.Vertex(x1, y0, z, u1, v1, w)
+    bl, br = klei.Vertex(x0, y1, z, u0, v0, w), klei.Vertex(x1, y1, z, u1, v0, w)
+    f.verts = [tl, tr, bl, copy.copy(tr), br, copy.copy(bl)]
+    f.bbox = ((x0 + x1) / 2, (y0 + y1) / 2, x1 - x0, y1 - y0)
+
+
+def reshape(build, atlas_size):
+    """Copy of the build with redrawn-outline parts re-quadded and SYMBOL_SCALE applied; atlas regions unchanged."""
+    out = copy.deepcopy(build)
+    out.name = NEW_BUILD_NAME
+    for _, f, rel in frames(out):
+        rect = local_rect(rel)
+        if rect:
+            requad(f, rect, *atlas_size)
+    for h, fs in out.symbols.items():
+        s = SYMBOL_SCALE.get(out.names.get(h), 1.0)
+        for f in fs:
+            f.bbox = tuple(c * s for c in f.bbox)
+            for v in f.verts:
+                v.x, v.y = v.x * s, v.y * s
+    return out
 
 
 def frames(build):
@@ -120,7 +165,10 @@ def assemble_atlas(build, atlas: Image.Image) -> tuple[Image.Image, int]:
         x0, y0, x1, y1 = f.atlas_rect(aw, ah)
         img = Image.open(src).convert("RGBA")
         orig = cut_part(atlas, f)
-        if sym in CORE_ONLY:
+        whole = local_rect(rel) is not None
+        if whole:
+            img.load()
+        elif sym in CORE_ONLY:
             img = fit_to(img, orig, CORE_ALPHA)
             core = opaque_mask(orig, CORE_ALPHA).filter(ImageFilter.GaussianBlur(1))
             img.putalpha(ImageChops.multiply(img.getchannel("A"), core))
@@ -129,7 +177,7 @@ def assemble_atlas(build, atlas: Image.Image) -> tuple[Image.Image, int]:
         img = img.transpose(Image.Transpose.FLIP_TOP_BOTTOM)
         img = img.resize((x1 - x0, y1 - y0), Image.Resampling.LANCZOS)
         premult = Image.frombytes("RGBA", img.size, img.convert("RGBa").tobytes())
-        out.paste(premult, (x0, y0), clip_mask(f, aw, ah))
+        out.paste(premult, (x0, y0), None if whole else clip_mask(f, aw, ah))
         n += 1
     return out, n
 
@@ -194,6 +242,73 @@ def png_bytes(img: Image.Image) -> bytes:
     return buf.getvalue()
 
 
+def photo_payload(refs) -> list:
+    if not refs:
+        sys.exit(f"no photos in {PHOTOS}")
+    if not os.environ.get("OPENAI_API_KEY"):
+        sys.exit("OPENAI_API_KEY is not set")
+    return [(p.name, p.read_bytes(), mimetypes.guess_type(p.name)[0]) for p in refs]
+
+
+def api_edit(args, first: Image.Image, photo_files, prompt: str, size) -> Image.Image:
+    from openai import OpenAI
+
+    res = OpenAI().images.edit(
+        model=args.model,
+        image=[("part.png", png_bytes(first), "image/png")] + photo_files,
+        prompt=prompt,
+        size=f"{size[0]}x{size[1]}",
+        background="transparent",
+        quality=args.quality,
+        output_format="png",
+    )
+    return Image.open(io.BytesIO(base64.b64decode(res.data[0].b64_json))).convert("RGBA")
+
+
+def cmd_tail_strip(args):
+    _, build, atlas = load_build(args)
+    ref = cut_part(atlas, build.symbols[klei.strhash("catcoon_tail_flick")][0])
+    canvas = Image.new("RGBA", STRIP_SIZE)
+    ref.thumbnail((STRIP_SIZE[0] // 3, STRIP_SIZE[1] - 64))
+    canvas.paste(ref, (32, (STRIP_SIZE[1] - ref.height) // 2))
+    refs = photos()
+    print(f"1 API call, model {args.model}, quality {args.quality}, {len(refs)} photos")
+    if args.dry_run:
+        return
+    out = api_edit(args, canvas, photo_payload(refs), TAIL_PROMPT.read_text().format(nphotos=len(refs)), STRIP_SIZE)
+    TAIL_STRIP.parent.mkdir(parents=True, exist_ok=True)
+    out.save(TAIL_STRIP)
+    print(f"wrote {TAIL_STRIP}")
+
+
+def cmd_tail(args):
+    import tail
+
+    if not TAIL_STRIP.exists():
+        sys.exit("run tail-strip first")
+    _, build, atlas = load_build(args)
+    prof = tail.strip_profile(Image.open(TAIL_STRIP).convert("RGBA"))
+    n = 0
+    for sym, f, rel in frames(build):
+        if sym not in TAIL_SYMBOLS:
+            continue
+        part = cut_part(atlas, f)
+        w, h = part.size
+        bx, by = f.bbox[0], f.bbox[1]
+        res = tail.skin(part, (w / 2 - bx, h / 2 - by), prof, args.puff)
+        if res is None:
+            print(f"  no centreline for {rel}, left as is")
+            continue
+        img, (ox, oy) = res
+        x0, y0 = bx - w / 2 + ox, by - h / 2 + oy
+        info = PngInfo()
+        info.add_text("local_rect", f"{x0},{y0},{x0 + img.width},{y0 + img.height}")
+        (NEW_PARTS / rel).parent.mkdir(parents=True, exist_ok=True)
+        img.save(NEW_PARTS / rel, pnginfo=info)
+        n += 1
+    print(f"bent the tail strip onto {n} frames")
+
+
 def cmd_generate(args):
     if not ORIG_PARTS.is_dir():
         sys.exit("run extract first")
@@ -214,15 +329,8 @@ def cmd_generate(args):
         for src, _ in todo:
             print(" ", src.relative_to(ORIG_PARTS))
         return
-    if not refs:
-        sys.exit(f"no photos in {PHOTOS}")
-    if not os.environ.get("OPENAI_API_KEY"):
-        sys.exit("OPENAI_API_KEY is not set")
-    from openai import OpenAI
-
-    client = OpenAI()
+    photo_files = photo_payload(refs)
     template = PROMPT.read_text()
-    photo_files = [(p.name, p.read_bytes(), mimetypes.guess_type(p.name)[0]) for p in refs]
     for i, (src, dst) in enumerate(todo, 1):
         part = Image.open(src).convert("RGBA")
         canvas, box = to_canvas(part)
@@ -231,16 +339,7 @@ def cmd_generate(args):
         if notes.exists():
             prompt += "\nInstructions for this part (these override the ones above):\n" + notes.read_text()
         print(f"[{i}/{len(todo)}] {src.relative_to(ORIG_PARTS)}", flush=True)
-        res = client.images.edit(
-            model=args.model,
-            image=[("part.png", png_bytes(canvas), "image/png")] + photo_files,
-            prompt=prompt,
-            size=f"{CANVAS}x{CANVAS}",
-            background="transparent",
-            quality=args.quality,
-            output_format="png",
-        )
-        out = Image.open(io.BytesIO(base64.b64decode(res.data[0].b64_json))).convert("RGBA")
+        out = api_edit(args, canvas, photo_files, prompt, (CANVAS, CANVAS))
         if out.size != (CANVAS, CANVAS):
             out = out.resize((CANVAS, CANVAS), Image.Resampling.LANCZOS)
         dst.parent.mkdir(parents=True, exist_ok=True)
@@ -314,6 +413,7 @@ def cmd_blank(args):
 def cmd_preview(args):
     _, build, atlas = load_build(args)
     new_atlas, n = assemble_atlas(build, atlas)
+    new_build = reshape(build, atlas.size)
     out = WORK / "preview"
     out.mkdir(parents=True, exist_ok=True)
     rows = []
@@ -322,8 +422,8 @@ def cmd_preview(args):
         anims = klei.read_anims(zipfile.ZipFile(game_anim_dir(args) / anim_zip).read("anim.bin"))
         for a in (a for a in anims if a.name in names):
             fname = f"{a.name}-{a.facing}"
-            for key, at in (("orig", atlas), ("new", new_atlas)):
-                imgs = [render(build, at, els, caches[key]) for els in a.frames]
+            for key, bd, at in (("orig", build, atlas), ("new", new_build, new_atlas)):
+                imgs = [render(bd, at, els, caches[key]) for els in a.frames]
                 imgs[0].save(
                     out / f"{fname}-{key}.webp",
                     save_all=True,
@@ -334,7 +434,7 @@ def cmd_preview(args):
             label = f"{a.name} {klei.FACINGS.get(a.facing, a.facing)}"
             rows.append((label, f"preview/{fname}-orig.webp", f"preview/{fname}-new.webp"))
     parts = []
-    for sym, f, rel in frames(build):
+    for sym, f, rel in frames(new_build):
         stem = f"{sym}-{f.framenum}"
         cut_part(new_atlas, f).save(out / f"part-{stem}.png")
         raw = NEW_PARTS / rel.parent / f"{rel.stem}.raw.png"
@@ -379,12 +479,12 @@ Part cards also show the raw API output; faded cards have no generated part yet.
 
 
 def cmd_build(args):
-    raw, build, atlas = load_build(args)
+    _, build, atlas = load_build(args)
     new_atlas, n = assemble_atlas(build, atlas)
     MOD_ANIM.mkdir(parents=True, exist_ok=True)
     dst = MOD_ANIM / f"{NEW_BUILD_NAME}.zip"
     with zipfile.ZipFile(dst, "w", zipfile.ZIP_DEFLATED) as z:
-        z.writestr("build.bin", klei.rename_build(raw, NEW_BUILD_NAME))
+        z.writestr("build.bin", klei.write_build(reshape(build, atlas.size)))
         z.writestr("atlas-0.tex", klei.write_ktex(new_atlas))
     print(f"{n} generated parts applied; wrote {dst}")
 
@@ -409,6 +509,14 @@ def main():
     r.add_argument("--source", default=RECOLOUR_FROM, help="symbol whose generated frames supply the colours")
     r.add_argument("--force", action="store_true", help="overwrite parts that already exist")
     r.set_defaults(fn=cmd_recolour)
+    ts = sub.add_parser("tail-strip", help="draw one straight Iriska tail via the OpenAI image API (1 call)")
+    ts.add_argument("--model", default="gpt-image-2.6-sunburst")
+    ts.add_argument("--quality", default="high", choices=["low", "medium", "high", "xhigh", "max"])
+    ts.add_argument("--dry-run", action="store_true")
+    ts.set_defaults(fn=cmd_tail_strip)
+    tl = sub.add_parser("tail", help="bend the tail strip along every Kittington tail frame (no API)")
+    tl.add_argument("--puff", type=float, default=1.0, help="tail thickness relative to the strip's proportions")
+    tl.set_defaults(fn=cmd_tail)
     bl = sub.add_parser("blank", help="replace parts with transparent images (part not drawn)")
     bl.add_argument("--symbols", required=True, help="comma-separated symbol names, e.g. mask")
     bl.set_defaults(fn=cmd_blank)

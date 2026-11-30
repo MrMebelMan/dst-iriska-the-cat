@@ -1,0 +1,9 @@
+Image 1 shows the tail of a small cat from the game Don't Starve Together, as a style reference only: thick scratchy black ink outline, flat colour fills, rough hatching.
+The other {nphotos} images are photos of a real cat named Iriska; several show her tail up close.
+
+Draw Iriska's whole tail, perfectly straight and horizontal, filling the full width of the canvas:
+- the base (where it joins the body) at the left edge, cut off straight; the tip at the right edge
+- thick, fluffy and puffy, roughly a fifth of its length thick at the base, staying full and bushy most of the way, rounding off at the tip
+- colours exactly as in the photos: warm brown and orange at the base, turning grey-brown with soft dark smudgy bands, and a dark, nearly black tip
+- Don't Starve style: thick scratchy black ink outline with fur tufts sticking out along the edges, hatching for shading
+- centred vertically, transparent background, nothing else in the image

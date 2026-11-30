@@ -82,6 +82,26 @@ def part_centreline(part: Image.Image, pivot) -> np.ndarray:
     return centreline(np.asarray(part.getchannel("A")) > 128, np.asarray(pivot, dtype=np.float64))
 
 
+def fixed_length(line: np.ndarray, length: float) -> np.ndarray:
+    """Cut or extend (along the end direction) a centreline to exactly `length`."""
+    n = int(round(length / STEP)) + 1
+    if len(line) >= n:
+        return line[:n]
+    t = line[-1] - line[-min(len(line), 10)]
+    t /= np.linalg.norm(t) or 1
+    extra = line[-1] + t * STEP * np.arange(1, n - len(line) + 1)[:, None]
+    return np.vstack([line, extra])
+
+
+def smooth_frames(lines: list[np.ndarray]) -> list[np.ndarray]:
+    """Average each centreline with its neighbours in frame order (weights 1-2-1) to remove trace wobble."""
+    out = []
+    for i, ln in enumerate(lines):
+        prev, nxt = lines[max(i - 1, 0)], lines[min(i + 1, len(lines) - 1)]
+        out.append((prev + 2 * ln + nxt) / 4)
+    return out
+
+
 def skin(line: np.ndarray, strip, puff: float, ref_len: float):
     """Tail drawn along `line` plus its (x0, y0) offset; width from `ref_len`, so equal in every frame."""
     rgba, centre, half = strip
@@ -113,7 +133,7 @@ def skin(line: np.ndarray, strip, puff: float, ref_len: float):
     h = hw[idx]
     cap = (idx == 0) & (along < 0)
     inside = (h > 0.5) & np.where(cap, np.hypot(along, d) <= h, np.abs(d) <= h)
-    col = np.where(cap, 0.0, sx[idx] + along * du[idx])
+    col = sx[idx] + np.where(cap, -along, along) * du[idx]
     row = np.interp(col, np.arange(sw), centre) + np.divide(d, h, out=np.zeros_like(d), where=h > 0) * np.interp(
         col, np.arange(sw), half
     )

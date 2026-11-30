@@ -42,7 +42,13 @@ FIT_ALPHA = 32
 FREE_SHAPE = {"head"}  # drawn in its own shape (round head), not fitted to Kittington's outline
 FREE_FILL = 0.55
 CORE_ALPHA = 200
-SYMBOL_SCALE = {"head": 0.85, "nose": 1.4, "ear": 0.75, "catcoon_tail": 1.2, "catcoon_tail_flick": 1.2}  # around each part's anchor
+SYMBOL_SCALE = {
+    "head": 0.85,
+    "nose": 1.4,
+    "ear": 0.75,
+    "catcoon_tail": 1.2,
+    "catcoon_tail_flick": 1.2,
+}  # around each part's anchor
 TAIL_SYMBOLS = ("catcoon_tail", "catcoon_tail_flick")
 TAIL_STRIP = WORK / "iriska" / "tail_strip.png"
 TAIL_PROMPT = ROOT / "tail_prompt.txt"
@@ -297,20 +303,25 @@ def cmd_tail(args):
         sys.exit("run tail-strip first")
     _, build, atlas = load_build(args)
     prof = tail.strip_profile(Image.open(TAIL_STRIP).convert("RGBA"))
-    lines = {}
-    for sym, f, rel in frames(build):
-        if sym in TAIL_SYMBOLS:
+    lines, ref = {}, {}
+    for symbol in TAIL_SYMBOLS:
+        fs = sorted(build.symbols[klei.strhash(symbol)], key=lambda f: f.framenum)
+        raw = []
+        for f in fs:
             part = cut_part(atlas, f)
-            lines[rel] = (
-                f,
-                part.size,
-                tail.part_centreline(part, (part.width / 2 - f.bbox[0], part.height / 2 - f.bbox[1])),
-            )
-    ref_len = float(np.median([tail.STEP * (len(ln) - 1) for _, _, ln in lines.values() if len(ln) >= 4]))
+            raw.append(tail.part_centreline(part, (part.width / 2 - f.bbox[0], part.height / 2 - f.bbox[1])))
+        ref[symbol] = float(np.median([tail.STEP * (len(ln) - 1) for ln in raw if len(ln) >= 4]))
+        fixed = [tail.fixed_length(ln, ref[symbol]) if len(ln) >= 4 else ln for ln in raw]
+        ok = [i for i, ln in enumerate(fixed) if len(ln) >= 4]
+        for i, ln in zip(ok, tail.smooth_frames([fixed[i] for i in ok]), strict=True):
+            fixed[i] = ln
+        for f, ln in zip(fs, fixed, strict=True):
+            lines[Path(symbol) / f"{symbol}-{f.framenum}.png"] = (f, symbol, ln)
     n = 0
-    for rel, (f, (w, h), line) in lines.items():
+    for rel, (f, symbol, line) in lines.items():
+        w, h = part_size(f)
         bx, by = f.bbox[0], f.bbox[1]
-        res = tail.skin(line, prof, args.puff, ref_len)
+        res = tail.skin(line, prof, args.puff, ref[symbol])
         if res is None:
             print(f"  no centreline for {rel}, left as is")
             continue

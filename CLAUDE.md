@@ -49,6 +49,7 @@ uv run python iriska_art.py use-variant lidded      # copy a variant's parts int
 uv run python iriska_art.py extra leg_up               # 1 API call: a part Kittington doesn't have (prompts/extra/leg_up.txt) -> work/iriska/extra/leg_up.png, added as symbol leg_up on atlas-1
 uv run python iriska_art.py blank --symbols mask        # part not drawn at all (Kittington's catcoon bandit mask; Iriska has none)
 uv run python iriska_art.py preview                 # work/preview.html: every animation of the iriska bank as an auto-cropped WebP (X_pre/X_loop/X_pst joined into one clip) + every part
+uv run python iriska_art.py icon                    # ../mod/modicon.tex + modicon.xml (128x128 front idle frame; preview work/modicon.png)
 uv run python iriska_art.py build                   # ../mod/anim/iriska_build.zip (atlas-0 + atlas-1) and iriska_{basic,emotes,traits,jump}.zip
 ```
 - `generate` skips parts that already exist (`--force` redoes them); outputs go to `work/iriska/parts/`, the raw 1024px API image next to each as `*.raw.png`. Delete a part file to regenerate it.
@@ -65,7 +66,7 @@ uv run python iriska_art.py build                   # ../mod/anim/iriska_build.z
 - Tail: `tail.py` skeletonises each Kittington tail frame (scikit-image), orders the centreline from the anchor, and samples the strip by arc length and signed distance, so all 73 frames show the same tail.
 
 ## Testing in game
-1. `ln -s ~/dst/mod "<game>/mods/iriska"` (once). Not yet confirmed that the game follows a symlinked mod folder; if Iriska is missing from the Mods list, copy `mod/` there instead.
+1. DST ignores a symlinked mod folder. Make `<game>/mods/iriska` a real folder whose entries link back: `for f in modinfo.lua modmain.lua modicon.tex modicon.xml scripts anim; do ln -s ~/dst/mod/$f "<game>/mods/iriska/$f"; done` (new top-level files in `mod/` need a new link).
 2. Start DST, Mods: enable Iriska, host a world.
 3. Check `master_server_log.txt` / `client_log.txt` for Lua errors.
 4. Console (backtick key, on the host): `c_findnext("iriska")` to locate her, `c_give("fishsticks")` to get food, `TheWorld:PushEvent("ms_nextphase")` to step dusk/night.

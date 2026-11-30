@@ -41,6 +41,7 @@ RECOLOUR_WINDOW = 200
 LUT_SMOOTH = 12
 NEW_BUILD_NAME = "iriska_build"
 NEW_BANK = "iriska"
+ICON_SIZE, ICON_PAD = 128, 4
 HOBA_HIP = (44.0, -4.0)  # where the raised hind leg joins her, in the sitting front pose
 HOBA_DOWN_DEG, HOBA_UP_DEG = 90.0, 8.0  # leg unfolds from sideways to straight up
 HOBA_GROW = 0.45  # leg length at the start of the raise, relative to full
@@ -269,9 +270,9 @@ def assemble(build, atlas: Image.Image, override: dict | None = None):
     return out, [atlas0, atlas1], n + len(place)
 
 
-def render(build, atlas, elements, cache, size=420) -> Image.Image:
-    """Compose one anim frame on white; first element is drawn on top. `cache` holds cut parts for this atlas."""
-    out = Image.new("RGBA", (size, size), "white")
+def render(build, atlas, elements, cache, size=420, bg="white") -> Image.Image:
+    """Compose one anim frame on `bg`; first element is drawn on top. `cache` holds cut parts for this atlas."""
+    out = Image.new("RGBA", (size, size), bg)
     cx, cy = size / 2, size * 0.8
     for e in reversed(elements):
         f = build.frame_at(e.symbol, e.frame)
@@ -791,6 +792,30 @@ Part cards also show the raw API output; faded cards are still Kittington's.</p>
 </body></html>"""
 
 
+def cmd_icon(args):
+    """Mod icon: her front idle face, 128x128 KTEX + atlas xml in the mod folder."""
+    _, build, atlas = load_build(args)
+    new_build, new_atlas, _ = assemble(build, atlas)
+    anims = iriska_anims(args, "kittington_basic.zip").anims
+    idle = next(a for a in anims if a.name == "idle_loop" and a.facing == 192)
+    img = render(new_build, new_atlas, idle.frames[0], {}, size=600, bg=(0, 0, 0, 0))
+    x0, y0, x1, y1 = opaque_box(img)
+    side = x1 - x0
+    top = max(0, y0 - side // 20)
+    img = img.crop((x0, top, x1, top + side)).resize((ICON_SIZE - 2 * ICON_PAD,) * 2, Image.Resampling.LANCZOS)
+    icon = Image.new("RGBA", (ICON_SIZE, ICON_SIZE))
+    icon.paste(img, (ICON_PAD, ICON_PAD))
+    icon.save(WORK / "modicon.png")
+    tex = premultiplied(icon.transpose(Image.Transpose.FLIP_TOP_BOTTOM))
+    (MOD_ANIM.parent / "modicon.tex").write_bytes(klei.write_ktex(tex))
+    m = 0.5 / ICON_SIZE
+    (MOD_ANIM.parent / "modicon.xml").write_text(
+        f'<Atlas><Texture filename="modicon.tex" /><Elements><Element name="modicon.tex" '
+        f'u1="{m}" u2="{1 - m}" v1="{m}" v2="{1 - m}" /></Elements></Atlas>\n'
+    )
+    print(f"wrote {MOD_ANIM.parent / 'modicon.tex'} and modicon.xml (preview: {WORK / 'modicon.png'})")
+
+
 def cmd_build(args):
     _, build, atlas = load_build(args)
     new_build, atlases, n = assemble(build, atlas)
@@ -856,6 +881,9 @@ def main():
     cf.add_argument("dst")
     cf.set_defaults(fn=cmd_copy_frame)
     sub.add_parser("preview", help="write work/preview.html").set_defaults(fn=cmd_preview)
+    sub.add_parser("icon", help="write ../mod/modicon.tex + modicon.xml from her front idle frame").set_defaults(
+        fn=cmd_icon
+    )
     sub.add_parser("build", help=f"write mod/anim/{NEW_BUILD_NAME}.zip").set_defaults(fn=cmd_build)
     args = p.parse_args()
     args.fn(args)

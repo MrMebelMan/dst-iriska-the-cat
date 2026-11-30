@@ -13,7 +13,7 @@ Assets = {
 }
 
 STRINGS.NAMES.IRISKA = "Iriska"
-STRINGS.CHARACTERS.GENERIC.DESCRIBE.IRISKA = "A very fluffy tabby. She looks unimpressed."
+STRINGS.CHARACTERS.GENERIC.DESCRIBE.IRISKA = "A very chubby, very fluffy cat. She looks unimpressed."
 
 AddPrefabPostInit("forest", function(inst)
     if GLOBAL.TheWorld.ismastersim then

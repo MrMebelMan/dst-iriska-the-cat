@@ -1,5 +1,8 @@
 ref/
-art/work/
+art/work/*
+!art/work/iriska/
+art/work/iriska/**/*.raw.png
+art/work/iriska/unused/
 art/.venv/
 __pycache__/
 .ruff_cache/

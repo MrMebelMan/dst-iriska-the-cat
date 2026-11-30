@@ -37,6 +37,7 @@ uv run python iriska_art.py build                   # ../mod/anim/iriska_build.z
 - `generate` skips parts that already exist (`--force` redoes them); outputs go to `work/iriska/parts/`, the raw 1024px API image next to each as `*.raw.png`. Delete a part file to regenerate it.
 - Default model `gpt-image-2.6-sunburst` (`--model`, `--quality low|medium|high|xhigh|max`). Images API `edits`: up to 16 input images, `background=transparent`.
 - Format facts: KTEX header bitfield is platform(4) compression(5, DXT5=2) type(4) mips(5) flags(2) fill(12), then per mip `u16 w, u16 h, u16 pitch, u32 size`. Atlas pixels are premultiplied alpha, and rows are bottom-up (parts are flipped to upright). Each build frame's triangles clip what the game draws, so art outside the original silhouette is cut off; the preview shows exactly that.
+- `preview` and `build` stretch each generated part so its opaque area matches the original part's (the API tends to draw smaller); files in `work/iriska/parts/` stay as generated.
 - `build` keeps Kittington's `build.bin` geometry and only renames the build and replaces atlas pixels.
 
 ## Testing in game

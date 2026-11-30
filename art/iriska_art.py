@@ -28,6 +28,7 @@ NEW_BUILD_NAME = "iriska_build"
 DEFAULT_GAME = Path.home() / ".local/share/Steam/steamapps/common/Don't Starve Together"
 CANVAS = 1024
 FILL = 0.8
+FIT_ALPHA = 32
 PHOTO_EXT = {".png", ".jpg", ".jpeg", ".webp"}
 MAX_API_IMAGES = 16
 
@@ -79,6 +80,20 @@ def cut_part(atlas: Image.Image, f) -> Image.Image:
     return out.resize(part_size(f), Image.Resampling.LANCZOS).transpose(Image.Transpose.FLIP_TOP_BOTTOM)
 
 
+def opaque_box(img: Image.Image):
+    return img.getchannel("A").point(lambda a: 255 if a > FIT_ALPHA else 0).getbbox()
+
+
+def fit_to(new: Image.Image, orig: Image.Image) -> Image.Image:
+    """Stretch the drawn area of `new` onto the drawn area of `orig`."""
+    src, dst = opaque_box(new), opaque_box(orig)
+    if not src or not dst:
+        return new
+    out = Image.new("RGBA", orig.size)
+    out.paste(new.crop(src).resize((dst[2] - dst[0], dst[3] - dst[1]), Image.Resampling.LANCZOS), dst[:2])
+    return out
+
+
 def assemble_atlas(build, atlas: Image.Image) -> tuple[Image.Image, int]:
     """Copy of the atlas with every generated part pasted over its original region."""
     out = atlas.copy()
@@ -89,7 +104,7 @@ def assemble_atlas(build, atlas: Image.Image) -> tuple[Image.Image, int]:
         if not src.exists():
             continue
         x0, y0, x1, y1 = f.atlas_rect(aw, ah)
-        img = Image.open(src).convert("RGBA").transpose(Image.Transpose.FLIP_TOP_BOTTOM)
+        img = fit_to(Image.open(src).convert("RGBA"), cut_part(atlas, f)).transpose(Image.Transpose.FLIP_TOP_BOTTOM)
         img = img.resize((x1 - x0, y1 - y0), Image.Resampling.LANCZOS)
         premult = Image.frombytes("RGBA", img.size, img.convert("RGBa").tobytes())
         out.paste(premult, (x0, y0), clip_mask(f, aw, ah))

@@ -3,3 +3,4 @@ art/work/
 art/.venv/
 __pycache__/
 .ruff_cache/
+.openai_api_key.txt

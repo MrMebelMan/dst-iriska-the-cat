@@ -53,6 +53,7 @@ SYMBOL_SCALE = {
 }  # around each part's anchor
 FRAME_SHIFT = {("nose", 1): (-8.0, -1.5), ("nose", 4): (-8.0, -1.5)}  # side noses sat on Kittington's long snout
 TAIL_SYMBOLS = ("catcoon_tail", "catcoon_tail_flick")
+TAIL_WRAPPED = {("catcoon_tail", 3)}  # sleep_loop: tail wrapped around the front, base hooks back onto the body
 TAIL_ANIMATED = {
     "catcoon_tail_flick"
 }  # frame-by-frame swish: fixed length, smoothed across frames; catcoon_tail (sleep curl) keeps its own shape
@@ -322,6 +323,10 @@ def cmd_tail(args):
             part = cut_part(atlas, f)
             origin = np.array((f.bbox[0] - part.width / 2, f.bbox[1] - part.height / 2))
             ln = tail.part_centreline(part, -origin, symbol in TAIL_ANIMATED)
+            if len(ln) >= 4 and (symbol, f.framenum) in TAIL_WRAPPED:
+                cut = int(0.3 * len(ln))
+                ln = tail.curl_base(ln[cut:], -origin, 0.4 * tail.STEP * len(ln))
+                print(f"  curled base of {symbol}-{f.framenum}")
             raw.append(ln + origin if len(ln) else ln)
         lines[symbol] = (fs, raw)
     ref_len = float(np.median([tail.STEP * (len(ln) - 1) for ln in lines["catcoon_tail_flick"][1] if len(ln) >= 4]))

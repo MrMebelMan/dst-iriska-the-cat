@@ -12,6 +12,7 @@ STEP = 0.5
 TANGENT_WINDOW = 41
 PATH_WINDOW = 31
 STILL_WINDOW = 7
+CURL_TURN = np.deg2rad(230)
 FRAME_RADIUS = 3
 FRAME_SIGMA = 1.5
 FIXED_PART = 0.6  # share of the tail (from the base) whose bands stay at a fixed distance from the base
@@ -84,6 +85,19 @@ def centreline(mask: np.ndarray, pivot, window: int = PATH_WINDOW) -> np.ndarray
 def part_centreline(part: Image.Image, pivot, animated: bool = True) -> np.ndarray:
     mask = np.asarray(part.getchannel("A")) > 128
     return centreline(mask, np.asarray(pivot, dtype=np.float64), PATH_WINDOW if animated else STILL_WINDOW)
+
+
+def curl_base(line: np.ndarray, pivot, length: float, turn: float = CURL_TURN) -> np.ndarray:
+    """Prepend a hook at the base bending toward the anchor, so the tail reads as coming from behind the body."""
+    p0 = line[0]
+    d = p0 - line[min(10, len(line) - 1)]
+    d /= np.linalg.norm(d) or 1
+    to_pivot = np.asarray(pivot, dtype=np.float64) - p0
+    sign = 1.0 if d[0] * to_pivot[1] - d[1] * to_pivot[0] > 0 else -1.0
+    n = int(length / STEP)
+    ang = np.arctan2(d[1], d[0]) + sign * turn * np.arange(1, n + 1) / n
+    pts = p0 + np.cumsum(STEP * np.stack([np.cos(ang), np.sin(ang)], axis=1), axis=0)
+    return np.vstack([pts[::-1], line])
 
 
 def fixed_length(line: np.ndarray, length: float) -> np.ndarray:

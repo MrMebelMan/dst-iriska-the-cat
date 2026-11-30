@@ -10,6 +10,7 @@ import mimetypes
 import os
 import shutil
 import sys
+import time
 import zipfile
 from pathlib import Path
 
@@ -29,10 +30,7 @@ VARIANTS = WORK / "iriska" / "variants"
 MOD_ANIM = ROOT.parent / "mod" / "anim"
 
 SRC_BUILD = "kittington_build.zip"
-PREVIEW_ANIMS = [
-    ("kittington_basic.zip", ["idle_loop", "walk_loop", "sleep_loop"]),
-    ("kittington_emotes.zip", ["emote_stretch"]),
-]
+PREVIEW_ANIMS = ["kittington_basic.zip", "kittington_emotes.zip", "kittington_traits.zip"]
 RECOLOUR_FROM = "body"
 RECOLOUR_WINDOW = 200
 LUT_SMOOTH = 12
@@ -41,6 +39,8 @@ DEFAULT_GAME = Path.home() / ".local/share/Steam/steamapps/common/Don't Starve T
 CANVAS = 1024
 FILL = 0.8
 FIT_ALPHA = 32
+ATLAS1_WIDTH = 2048
+PACK_PAD = 4
 FREE_SHAPE = {"head"}  # drawn in its own shape (round head), not fitted to Kittington's outline
 FREE_FILL = 0.55
 CORE_ALPHA = 200
@@ -54,6 +54,7 @@ SYMBOL_SCALE = {
 FRAME_SHIFT = {("nose", 1): (-8.0, -1.5), ("nose", 4): (-8.0, -1.5)}  # side noses sat on Kittington's long snout
 TAIL_SYMBOLS = ("catcoon_tail", "catcoon_tail_flick")
 TAIL_WRAPPED = {("catcoon_tail", 3)}  # sleep_loop: tail wrapped around the front, base hooks back onto the body
+TAIL_HOLD = {0: 1}  # frame 0 is the long idle hold; draw it exactly like frame 1 so the swish starts without a jump
 TAIL_ANIMATED = {
     "catcoon_tail_flick"
 }  # frame-by-frame swish: fixed length, smoothed across frames; catcoon_tail (sleep curl) keeps its own shape
@@ -91,26 +92,28 @@ def local_rect(rel: Path, override: dict | None = None):
     return tuple(float(c) for c in text.split(",")) if text else None
 
 
-def requad(f, rect, aw, ah):
-    """Replace a frame's triangles with one quad covering its whole atlas region, drawn at `rect`."""
-    ax0, ay0, ax1, ay1 = f.atlas_rect(aw, ah)
-    u0, u1, v0, v1 = ax0 / aw, ax1 / aw, ay0 / ah, ay1 / ah
+def requad(f, rect, region, size):
+    """Replace a frame's triangles with one quad drawn at `rect`, textured from `region` (x, y, w, h) of atlas-1."""
+    aw, ah = size
+    u0, u1 = region[0] / aw, (region[0] + region[2]) / aw
+    v0, v1 = region[1] / ah, (region[1] + region[3]) / ah
     x0, y0, x1, y1 = rect
-    z, w = f.verts[0].z, f.verts[0].w
+    z, w = f.verts[0].z, 1.0
     tl, tr = klei.Vertex(x0, y0, z, u0, v1, w), klei.Vertex(x1, y0, z, u1, v1, w)
     bl, br = klei.Vertex(x0, y1, z, u0, v0, w), klei.Vertex(x1, y1, z, u1, v0, w)
     f.verts = [tl, tr, bl, copy.copy(tr), br, copy.copy(bl)]
     f.bbox = ((x0 + x1) / 2, (y0 + y1) / 2, x1 - x0, y1 - y0)
 
 
-def reshape(build, atlas_size, override: dict | None = None):
-    """Copy of the build with redrawn-outline parts re-quadded and SYMBOL_SCALE applied; atlas regions unchanged."""
+def reshape(build, place: dict, atlas1_size, override: dict | None = None):
+    """Copy of the build with free-shape parts re-quadded onto atlas-1 and SYMBOL_SCALE/FRAME_SHIFT applied."""
     out = copy.deepcopy(build)
     out.name = NEW_BUILD_NAME
+    if place:
+        out.atlases = ["atlas-0.tex", "atlas-1.tex"]
     for _, f, rel in frames(out):
-        rect = local_rect(rel, override)
-        if rect:
-            requad(f, rect, *atlas_size)
+        if rel in place:
+            requad(f, local_rect(rel, override), place[rel], atlas1_size)
     for h, fs in out.symbols.items():
         s = SYMBOL_SCALE.get(out.names.get(h), 1.0)
         for f in fs:
@@ -142,8 +145,9 @@ def clip_mask(f, aw, ah) -> Image.Image:
     return m
 
 
-def cut_part(atlas: Image.Image, f) -> Image.Image:
+def cut_part(atlases, f) -> Image.Image:
     """Upright, straight-alpha part image at build size, clipped like the game draws it."""
+    atlas = atlases if isinstance(atlases, Image.Image) else atlases[round(f.verts[0].w)]
     aw, ah = atlas.size
     rect = f.atlas_rect(aw, ah)
     region = Image.frombytes("RGBa", (rect[2] - rect[0], rect[3] - rect[1]), atlas.crop(rect).tobytes())
@@ -183,13 +187,12 @@ def assemble_atlas(build, atlas: Image.Image, override: dict | None = None) -> t
         src = part_file(rel, override)
         if not src.exists():
             continue
+        if local_rect(rel, override) is not None:
+            continue
         x0, y0, x1, y1 = f.atlas_rect(aw, ah)
         img = Image.open(src).convert("RGBA")
         orig = cut_part(atlas, f)
-        whole = local_rect(rel, override) is not None
-        if whole:
-            img.load()
-        elif sym in CORE_ONLY:
+        if sym in CORE_ONLY:
             img = fit_to(img, orig, CORE_ALPHA)
             core = opaque_mask(orig, CORE_ALPHA).filter(ImageFilter.GaussianBlur(1))
             img.putalpha(ImageChops.multiply(img.getchannel("A"), core))
@@ -198,9 +201,37 @@ def assemble_atlas(build, atlas: Image.Image, override: dict | None = None) -> t
         img = img.transpose(Image.Transpose.FLIP_TOP_BOTTOM)
         img = img.resize((x1 - x0, y1 - y0), Image.Resampling.LANCZOS)
         premult = Image.frombytes("RGBA", img.size, img.convert("RGBa").tobytes())
-        out.paste(premult, (x0, y0), None if whole else clip_mask(f, aw, ah))
+        out.paste(premult, (x0, y0), clip_mask(f, aw, ah))
         n += 1
     return out, n
+
+
+def premultiplied(img: Image.Image) -> Image.Image:
+    return Image.frombytes("RGBA", img.size, img.convert("RGBa").tobytes())
+
+
+def pack_free(build, override: dict | None = None):
+    """Shelf-pack every free-shape part (own `local_rect`) into a separate atlas-1 at its drawn size."""
+    imgs = {rel: Image.open(part_file(rel, override)).convert("RGBA") for _, _, rel in frames(build)
+            if local_rect(rel, override) is not None}  # fmt: skip
+    place, x, y, row = {}, 0, 0, 0
+    for rel, img in sorted(imgs.items(), key=lambda kv: -kv[1].height):
+        if x + img.width + PACK_PAD > ATLAS1_WIDTH:
+            x, y, row = 0, y + row + PACK_PAD, 0
+        place[rel] = (x, y, img.width, img.height)
+        x, row = x + img.width + PACK_PAD, max(row, img.height)
+    height = 1 << max(0, (y + row) - 1).bit_length()
+    atlas1 = Image.new("RGBA", (ATLAS1_WIDTH, max(height, 4)))
+    for rel, (px, py, _, _) in place.items():
+        atlas1.paste(premultiplied(imgs[rel].transpose(Image.Transpose.FLIP_TOP_BOTTOM)), (px, py))
+    return place, atlas1
+
+
+def assemble(build, atlas: Image.Image, override: dict | None = None):
+    """Iriska build plus its atlases: Kittington's atlas with fitted parts, and atlas-1 with free-shape parts."""
+    atlas0, n = assemble_atlas(build, atlas, override)
+    place, atlas1 = pack_free(build, override)
+    return reshape(build, place, atlas1.size, override), [atlas0, atlas1], n + len(place)
 
 
 def render(build, atlas, elements, cache, size=420) -> Image.Image:
@@ -337,6 +368,9 @@ def cmd_tail(args):
             fixed = [tail.fixed_length(raw[i], ref_len) for i in ok]
             for i, ln in zip(ok, tail.smooth_frames(fixed), strict=True):
                 raw[i] = ln
+            pos = {f.framenum: i for i, f in enumerate(fs)}
+            for hold, src in TAIL_HOLD.items():
+                raw[pos[hold]] = raw[pos[src]]
         for f, line in zip(fs, raw, strict=True):
             rel = Path(symbol) / f"{symbol}-{f.framenum}.png"
             res = tail.skin(line, prof, args.puff, ref_len)
@@ -495,12 +529,11 @@ def cmd_variants(args):
             if name == "current"
             else {p.relative_to(VARIANTS / name): p for p in (VARIANTS / name).glob("*/*.png") if ".raw" not in p.name}
         )
-        at, _ = assemble_atlas(build, atlas, override)
-        bd = reshape(build, atlas.size, override)
+        bd, at, _ = assemble(build, atlas, override)
         imgs = ""
         for i, els in enumerate(poses):
             render(bd, at, els, {}).crop((60, 100, 360, 400)).save(out / f"variant-{name}-{i}.png")
-            imgs += f'<img src="preview/variant-{name}-{i}.png">'
+            imgs += f'<img src="preview/variant-{name}-{i}.png?v={int(time.time())}">'
         cells += f"<figure><figcaption>{html.escape(name)}</figcaption><div class=pair>{imgs}</div></figure>"
     page = WORK / "variants.html"
     page.write_text(f"""<!doctype html><html><head><meta charset=utf-8><title>Iriska variants</title><style>
@@ -546,15 +579,14 @@ def cmd_copy_frame(args):
 
 def cmd_preview(args):
     _, build, atlas = load_build(args)
-    new_atlas, n = assemble_atlas(build, atlas)
-    new_build = reshape(build, atlas.size)
+    new_build, new_atlas, n = assemble(build, atlas)
     out = WORK / "preview"
     out.mkdir(parents=True, exist_ok=True)
     rows = []
     caches = {"orig": {}, "new": {}}
-    for anim_zip, names in PREVIEW_ANIMS:
+    for anim_zip in PREVIEW_ANIMS:
         anims = klei.read_anims(zipfile.ZipFile(game_anim_dir(args) / anim_zip).read("anim.bin"))
-        for a in (a for a in anims if a.name in names):
+        for a in (a for a in anims if len(a.frames) > 4):
             fname = f"{a.name}-{a.facing}"
             for key, bd, at in (("orig", build, atlas), ("new", new_build, new_atlas)):
                 imgs = [render(bd, at, els, caches[key]) for els in a.frames]
@@ -581,17 +613,18 @@ def cmd_preview(args):
 
 def preview_html(rows, parts, n) -> str:
     e = html.escape
+    v = f"?v={int(time.time())}"
     comp = "".join(
-        f"<figure><figcaption>{e(lbl)}</figcaption><div class=pair><img src='{o}'><img src='{w}'></div></figure>"
+        f"<figure><figcaption>{e(lbl)}</figcaption><div class=pair><img src='{o}{v}'><img src='{w}{v}'></div></figure>"
         for lbl, o, w in rows
     )
     cells = ""
     for s, o, w, r, done in parts:
-        raw = f'<img src="{r}">' if r else ""
+        raw = f'<img src="{r}{v}">' if r else ""
         cls = "" if done else "todo"
         cells += (
             f'<figure class="{cls}"><figcaption>{e(s)}</figcaption><div class=pair>'
-            f'<img src="{o}"><img src="{w}">{raw}</div></figure>'
+            f'<img src="{o}{v}"><img src="{w}{v}">{raw}</div></figure>'
         )
     return f"""<!doctype html><html><head><meta charset=utf-8><title>Iriska art preview</title><style>
 :root{{color-scheme:light dark;--bg:#f4f1ea;--fg:#222;--card:#fff;--muted:#888}}
@@ -614,12 +647,13 @@ Part cards also show the raw API output; faded cards have no generated part yet.
 
 def cmd_build(args):
     _, build, atlas = load_build(args)
-    new_atlas, n = assemble_atlas(build, atlas)
+    new_build, atlases, n = assemble(build, atlas)
     MOD_ANIM.mkdir(parents=True, exist_ok=True)
     dst = MOD_ANIM / f"{NEW_BUILD_NAME}.zip"
     with zipfile.ZipFile(dst, "w", zipfile.ZIP_DEFLATED) as z:
-        z.writestr("build.bin", klei.write_build(reshape(build, atlas.size)))
-        z.writestr("atlas-0.tex", klei.write_ktex(new_atlas))
+        z.writestr("build.bin", klei.write_build(new_build))
+        for name, img in zip(new_build.atlases, atlases, strict=False):
+            z.writestr(name, klei.write_ktex(img))
     print(f"{n} generated parts applied; wrote {dst}")
 
 

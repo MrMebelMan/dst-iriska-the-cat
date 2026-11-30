@@ -12,6 +12,7 @@ STEP = 0.5
 TANGENT_WINDOW = 41
 PATH_WINDOW = 31
 STILL_WINDOW = 7
+BASE_FADE = 0.15  # share of the tail at the base that fades in, so it blends into the body
 CURL_TURN = np.deg2rad(230)
 FRAME_RADIUS = 3
 FRAME_SIGMA = 1.5
@@ -159,6 +160,8 @@ def skin(line: np.ndarray, strip, puff: float, ref_len: float):
     for c in range(4):
         out[:, c] = map_coordinates(rgba[..., c], [row, col], order=1, mode="constant", cval=0.0)
     out[~inside, 3] = 0
+    fade = np.clip(col / (BASE_FADE * (sw - 1)), 0, 1)
+    out[:, 3] *= fade * fade * (3 - 2 * fade)
     img = Image.fromarray(out.reshape(y1 - y0, x1 - x0, 4).clip(0, 255).astype(np.uint8), "RGBA")
     box = img.getchannel("A").getbbox()
     if not box:

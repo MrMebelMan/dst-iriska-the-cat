@@ -23,6 +23,15 @@ local SETTLE_CHECK_PERIOD = 2
 local SETTLE_RADIUS = 12
 local SETTLE_TIME = 60
 
+local POOP_CHANCE = 0.1
+local POOP_DELAY_MIN, POOP_DELAY_MAX = 20, 60
+local POOP_RETRY = 10
+
+local prefabs =
+{
+    "poop",
+}
+
 local HUNGRY_PERISH_PERCENT = 0.5
 local STARVING_PERISH_PERCENT = 0.2
 
@@ -84,6 +93,21 @@ local function ShouldSleep(inst)
         and inst.components.follower:IsNearLeader(SLEEP_NEAR_LEADER_DISTANCE)
 end
 
+local function Poop(inst)
+    if inst.components.sleeper:IsAsleep() or inst.sg:HasStateTag("busy") then
+        inst:DoTaskInTime(POOP_RETRY, Poop)
+        return
+    end
+    local angle = (180 - inst.Transform:GetRotation()) * DEGREES
+    local x, y, z = inst.Transform:GetWorldPosition()
+    local poop = SpawnPrefab("poop")
+    poop.Transform:SetPosition(x + 0.6 * math.cos(angle), 0, z + 0.6 * math.sin(angle))
+    if poop.MakeIriskaSized ~= nil then
+        poop:MakeIriskaSized()
+    end
+    inst.SoundEmitter:PlaySound("dontstarve/creatures/monkey/poopsplat")
+end
+
 local function oneat(inst, food, feeder)
     local perish = inst.components.perishable:GetPercent()
     local is_wellfed = inst.components.crittertraits:IsDominantTrait("wellfed")
@@ -104,6 +128,10 @@ local function oneat(inst, food, feeder)
     end
     -- eat state ends in the cute emote, which meows
     inst.sg.mem.queuethankyou = true
+
+    if math.random() < POOP_CHANCE then
+        inst:DoTaskInTime(GetRandomMinMax(POOP_DELAY_MIN, POOP_DELAY_MAX), Poop)
+    end
 end
 
 local function GetPeepChance(inst)
@@ -252,4 +280,4 @@ local function fn()
     return inst
 end
 
-return Prefab("iriska", fn, assets)
+return Prefab("iriska", fn, assets, prefabs)

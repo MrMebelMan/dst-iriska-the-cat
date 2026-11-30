@@ -30,3 +30,41 @@ AddComponentAction("SCENE", "crittertraits", function(inst, doer, actions, right
         table.insert(actions, GLOBAL.ACTIONS.PET)
     end
 end)
+
+-- Iriska's manure: the regular item, drawn smaller; the flag is networked and saved
+local IRISKA_POOP_SCALE = 0.5
+
+AddPrefabPostInit("poop", function(inst)
+    inst._iriskasized = GLOBAL.net_bool(inst.GUID, "poop._iriskasized", "iriskasizeddirty")
+    local function applyscale()
+        if inst._iriskasized:value() then
+            inst.Transform:SetScale(IRISKA_POOP_SCALE, IRISKA_POOP_SCALE, IRISKA_POOP_SCALE)
+        end
+    end
+    inst:ListenForEvent("iriskasizeddirty", applyscale)
+
+    if not GLOBAL.TheWorld.ismastersim then
+        return
+    end
+
+    function inst:MakeIriskaSized()
+        self._iriskasized:set(true)
+        applyscale()
+    end
+
+    local onsave, onload = inst.OnSave, inst.OnLoad
+    inst.OnSave = function(inst, data)
+        if onsave ~= nil then
+            onsave(inst, data)
+        end
+        data.iriskasized = inst._iriskasized:value() or nil
+    end
+    inst.OnLoad = function(inst, data, ...)
+        if onload ~= nil then
+            onload(inst, data, ...)
+        end
+        if data ~= nil and data.iriskasized then
+            inst:MakeIriskaSized()
+        end
+    end
+end)

@@ -9,7 +9,6 @@ What she does:
 - Evening zoomies with meows.
 - Begs when someone opens an Ice Box or Crock Pot, hides from rain and heat under trees, hisses at hounds, spiders and catcoons that are fighting, bolts from lightning.
 - Sometimes leaves a small manure after a meal.
-- Speaks Russian when the [Russification Pack for DST](https://steamcommunity.com/sharedfiles/filedetails/?id=1240565842) is enabled.
 
 ## Install
 

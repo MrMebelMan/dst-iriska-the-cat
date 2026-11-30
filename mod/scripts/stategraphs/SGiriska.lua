@@ -23,6 +23,11 @@ local ZOOM_RUN_ANIM_RATE = 1.8
 local ZOOM_ZIG_SPEED = 3        -- sideways slide while interact_active hops back and forth along her facing
 local ZOOM_ZIG_ANIM_RATE = 1.25
 local ZOOM_LOOK_AHEAD = 1.2
+-- interact_active sits at frames 0-4 and 68+; frames 24 and 64 are the same turning pose, so hops chain there
+local ZIG_START_FRAME = 8
+local ZIG_CHAIN_FRAME = 24
+local ZIG_END_FRAME = 64
+local ZIG_POUNCE_FRAMES = { 9, 20, 28, 36, 48, 60 }
 local ZOOM_MEOW_CHANCE = 0.85        -- per change of direction (new segment); she always meows when the run starts
 local ZOOM_MEOW_GAP = 1.5
 local ZOOM_LICK_CHANCE = 0.4
@@ -136,7 +141,8 @@ local function NextZoomSegment(inst)
 
 	local rot = inst.Transform:GetRotation()
 	if math.random() < ZOOM_ZIG_CHANCE then
-		local dist = ZOOM_ZIG_SPEED * 85 * FRAMES / ZOOM_ZIG_ANIM_RATE
+		local chain = inst.sg.mem.lastzoom == "zig"
+		local dist = ZOOM_ZIG_SPEED * (ZIG_END_FRAME - (chain and ZIG_CHAIN_FRAME or ZIG_START_FRAME)) * FRAMES / ZOOM_ZIG_ANIM_RATE
 		for k = 0, 3 do
 			inst.Transform:SetRotation(rot + 90 * k)
 			if FacesSide(inst) then
@@ -145,7 +151,7 @@ local function NextZoomSegment(inst)
 				local sign = math.random() < 0.5 and 1 or -1
 				for _ = 1, 2 do
 					if CanZoomTo(inst, sign * sx, sign * sz, dist) then
-						inst.sg:GoToState("zoomies_zig", { sx = sign * sx, sz = sign * sz })
+						inst.sg:GoToState("zoomies_zig", { sx = sign * sx, sz = sign * sz, chain = chain })
 						return
 					end
 					sign = -sign
@@ -377,6 +383,7 @@ table.insert(states, State{
 			inst.components.locomotor:Stop()
 		end
 		inst.sg.mem.zoomleft = math.random(ZOOM_SEGMENTS_MIN, ZOOM_SEGMENTS_MAX)
+		inst.sg.mem.lastzoom = nil
 		ZoomMeow(inst)
 		NextZoomSegment(inst)
 	end,
@@ -389,6 +396,7 @@ table.insert(states, State{
 	tags = {"busy", "nosleep", "zoomies"},
 
 	onenter = function(inst, data)
+		inst.sg.mem.lastzoom = "sprint"
 		inst.Transform:SetRotation(data.rot)
 		inst.AnimState:PlayAnimation("walk_loop", true)
 		inst.AnimState:SetDeltaTimeMultiplier(ZOOM_RUN_ANIM_RATE)
@@ -413,14 +421,6 @@ table.insert(states, State{
 	end,
 })
 
-local ZOOM_POUNCE_FRAMES = { 9, 20, 28, 36, 48, 60 }
-local zigtimeline = {}
-for _, f in ipairs(ZOOM_POUNCE_FRAMES) do
-	table.insert(zigtimeline, TimeEvent(f * FRAMES / ZOOM_ZIG_ANIM_RATE, function(inst)
-		inst.SoundEmitter:PlaySound("dontstarve_DLC001/creatures/together/kittington/pounce")
-	end))
-end
-
 table.insert(states, State{
 	name = "zoomies_zig",
 	tags = {"busy", "nosleep", "zoomies"},
@@ -428,18 +428,32 @@ table.insert(states, State{
 	onenter = function(inst, data)
 		inst.sg.statemem.sx, inst.sg.statemem.sz = data.sx, data.sz
 		inst.AnimState:PlayAnimation("interact_active")
+		local startframe = data.chain and ZIG_CHAIN_FRAME or ZIG_START_FRAME
+		inst.AnimState:SetFrame(startframe)
 		inst.AnimState:SetDeltaTimeMultiplier(ZOOM_ZIG_ANIM_RATE)
+		inst.sg.statemem.lastframe = startframe
+		inst.sg.mem.lastzoom = "zig"
 	end,
 
 	onupdate = function(inst, dt)
+		local frame = inst.AnimState:GetCurrentAnimationFrame()
+		for _, f in ipairs(ZIG_POUNCE_FRAMES) do
+			if f > inst.sg.statemem.lastframe and f <= frame then
+				inst.SoundEmitter:PlaySound("dontstarve_DLC001/creatures/together/kittington/pounce")
+			end
+		end
+		inst.sg.statemem.lastframe = frame
+		if frame >= ZIG_END_FRAME then
+			NextZoomSegment(inst)
+			return
+		end
+
 		local sx, sz = inst.sg.statemem.sx, inst.sg.statemem.sz
 		if dt ~= nil and dt > 0 and CanZoomTo(inst, sx, sz, 0.6) then
 			local x, y, z = inst.Transform:GetWorldPosition()
 			inst.Physics:Teleport(x + sx * ZOOM_ZIG_SPEED * dt, 0, z + sz * ZOOM_ZIG_SPEED * dt)
 		end
 	end,
-
-	timeline = zigtimeline,
 
 	events =
 	{

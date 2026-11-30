@@ -1,0 +1,8 @@
+Image 1 is a single body-part sprite ("{symbol}") of a small cat from the game Don't Starve Together, drawn in the game's hand-drawn style: thick scratchy black ink outlines, flat colour fills, rough hatching.
+The other {nphotos} images are photos of a real cat named Iriska.
+
+Redraw image 1 as the same body part of Iriska:
+- keep exactly the same silhouette, pose, outline thickness, position and size inside the canvas
+- keep the Don't Starve ink style; do not make it realistic
+- replace only the fur colours and markings with Iriska's, as seen in the photos
+- transparent background, nothing else in the image

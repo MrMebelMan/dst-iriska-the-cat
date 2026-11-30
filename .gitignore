@@ -1,0 +1,5 @@
+ref/
+art/work/
+art/.venv/
+__pycache__/
+.ruff_cache/

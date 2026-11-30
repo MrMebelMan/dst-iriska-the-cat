@@ -1,0 +1,51 @@
+# Iriska: Don't Starve Together pet mod
+
+Multiplayer DST mod that adds Iriska, a cat. One Iriska per world, shared by all players.
+
+## Decisions
+- Single shared cat per world, not a per-player critter.
+- Art: start from the game's Kittington critter art (bank `kittington`, build `kittington_build`); later replace the build with art drawn from photos of the real cat via the OpenAI image API (`art/`). Only the build (body-part images) changes; Kittington's animations are reused.
+- `all_clients_require_mod = true`: the mod ships its own anim zip, so every client must download it.
+
+## Layout
+- `mod/`: the mod folder as the game loads it (not created yet). `modinfo.lua`, `modmain.lua`, `scripts/prefabs/`, `scripts/brains/`, `scripts/stategraphs/`, `anim/iriska_build.zip` (written by `art/`).
+- `art/`: art pipeline (Python, uv). `klei.py` reads/writes KTEX textures, `build.bin`, `anim.bin`; `iriska_art.py` is the CLI; `prompt.txt` is the image prompt template; `photos/` holds the cat photos (max 15).
+- `art/work/`, `ref/`: generated, gitignored.
+
+## Game paths (this machine)
+- Install: `~/.local/share/Steam/steamapps/common/Don't Starve Together` (`<game>`). Never edit files there except the mod link in `<game>/mods/`.
+- Game Lua source: `<game>/data/databundles/scripts.zip`. Extract for reading: `unzip -q "<game>/data/databundles/scripts.zip" -d ref/`.
+- Kittington anims: `<game>/data/anim/kittington_{build,basic,emotes,traits,jump}.zip`.
+- Logs: `~/.klei/DoNotStarveTogether/client_log.txt`, `master_server_log.txt`, `caves_server_log.txt`.
+
+## Modding reference
+- `modinfo.lua`: `name`, `description`, `author`, `version`, `api_version = 10`, `dst_compatible = true`, `all_clients_require_mod = true`, `client_only_mod = false`, `server_filter_tags`, optional `icon_atlas`/`icon`, `configuration_options`.
+- `modmain.lua` runs in a mod env: game globals via `GLOBAL.X`; register `PrefabFiles = {...}` and `Assets = { Asset("ANIM", "anim/iriska_build.zip") }`; hooks `AddPrefabPostInit`, `AddComponentPostInit`, `AddRecipe2`, `AddSimPostInit`; strings via `GLOBAL.STRINGS.NAMES.IRISKA` and `STRINGS.CHARACTERS.GENERIC.DESCRIBE.IRISKA`.
+- Prefab network split: code before `inst.entity:SetPristine()` runs on server and clients (transform, anim state, network, tags); after `if not TheWorld.ismastersim then return inst end` it is server only (components, brain, stategraph). Client-visible state goes through tags, replicas or net vars.
+- Base code to copy from (in `scripts.zip`): `prefabs/critters.lua` (`MakeCritter("critter_kitten", "kittington", 6, ...)`, six-faced), `brains/crittersbrain.lua`, `stategraphs/SGcritter_kitten.lua` + `SGcritter_common.lua`. Vanilla critters are per player (`petleash` component on the player, `follower` with that player as leader, adopted at the Critter Den via `critter_kitten_builder`); Iriska needs her own world-level spawn and leader handling.
+- Use `AnimState:SetBank("kittington")` + `AnimState:SetBuild("iriska_build")` once the art exists; `kittington_build` until then.
+
+## Art pipeline (`art/`)
+Run everything from `art/`. On NixOS enter `nix-shell shell.nix` first (puts zlib on the loader path for PyPI Pillow); elsewhere just use `uv`.
+```
+uv run python iriska_art.py extract                 # Kittington parts -> work/kittington/parts/<symbol>/<symbol>-<frame>.png (127 parts)
+uv run python iriska_art.py generate --dry-run      # list API calls
+uv run python iriska_art.py generate --symbols head --limit 1   # needs OPENAI_API_KEY and photos/
+uv run python iriska_art.py preview                 # work/preview.html: poses + every part, Kittington vs Iriska
+uv run python iriska_art.py build                   # ../mod/anim/iriska_build.zip
+```
+- `generate` skips parts that already exist (`--force` redoes them); outputs go to `work/iriska/parts/`, the raw 1024px API image next to each as `*.raw.png`. Delete a part file to regenerate it.
+- Default model `gpt-image-2.6-sunburst` (`--model`, `--quality low|medium|high|xhigh|max`). Images API `edits`: up to 16 input images, `background=transparent`.
+- Format facts: KTEX header bitfield is platform(4) compression(5, DXT5=2) type(4) mips(5) flags(2) fill(12), then per mip `u16 w, u16 h, u16 pitch, u32 size`. Atlas pixels are premultiplied alpha, and rows are bottom-up (parts are flipped to upright). Each build frame's triangles clip what the game draws, so art outside the original silhouette is cut off; the preview shows exactly that.
+- `build` keeps Kittington's `build.bin` geometry and only renames the build and replaces atlas pixels.
+
+## Testing in game
+1. `ln -s ~/dst/mod "<game>/mods/iriska"` (once). Not yet confirmed that the game follows a symlinked mod folder; if Iriska is missing from the Mods list, copy `mod/` there instead.
+2. Start DST, Mods: enable Iriska, host a world.
+3. Check `master_server_log.txt` / `client_log.txt` for Lua errors.
+4. Console (backtick key, on the host): `c_spawn("iriska")`.
+
+## Conventions
+- Lua follows the game scripts' style (tabs/4 spaces as in the copied file, `local function`, `inst.components.x`).
+- Python: `ruff check` and `ruff format` clean (config in `art/pyproject.toml`).
+- Comments: none by default, at most one short line.

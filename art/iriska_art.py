@@ -1,0 +1,304 @@
+"""Iriska art pipeline: extract Kittington parts, redraw them with the OpenAI image API, preview, pack."""
+
+import argparse
+import base64
+import html
+import io
+import mimetypes
+import os
+import sys
+import zipfile
+from pathlib import Path
+
+from PIL import Image, ImageDraw
+
+import klei
+
+ROOT = Path(__file__).resolve().parent
+WORK = ROOT / "work"
+ORIG_PARTS = WORK / "kittington" / "parts"
+NEW_PARTS = WORK / "iriska" / "parts"
+PHOTOS = ROOT / "photos"
+PROMPT = ROOT / "prompt.txt"
+MOD_ANIM = ROOT.parent / "mod" / "anim"
+
+SRC_BUILD = "kittington_build.zip"
+PREVIEW_ANIMS = ("kittington_basic.zip", [("idle_loop", 0), ("walk_loop", 3), ("sleep_loop", 0)])
+NEW_BUILD_NAME = "iriska_build"
+DEFAULT_GAME = Path.home() / ".local/share/Steam/steamapps/common/Don't Starve Together"
+CANVAS = 1024
+FILL = 0.8
+PHOTO_EXT = {".png", ".jpg", ".jpeg", ".webp"}
+MAX_API_IMAGES = 16
+
+
+def game_anim_dir(args) -> Path:
+    d = Path(args.game or os.environ.get("DST_GAME_DIR") or DEFAULT_GAME) / "data" / "anim"
+    if not d.is_dir():
+        sys.exit(f"game anim dir not found: {d} (pass --game or set DST_GAME_DIR)")
+    return d
+
+
+def load_build(args):
+    z = zipfile.ZipFile(game_anim_dir(args) / SRC_BUILD)
+    raw = z.read("build.bin")
+    build = klei.read_build(raw)
+    if build.atlases != ["atlas-0.tex"]:
+        sys.exit(f"expected a single atlas-0.tex, got {build.atlases}")
+    return raw, build, klei.read_ktex(z.read("atlas-0.tex"))
+
+
+def frames(build):
+    """Yield (symbol name, frame, part file name) for every symbol frame."""
+    for h, fs in build.symbols.items():
+        name = build.names.get(h, f"symbol_{h:x}")
+        for f in fs:
+            yield name, f, Path(name) / f"{name}-{f.framenum}.png"
+
+
+def part_size(f) -> tuple[int, int]:
+    return max(1, round(f.bbox[2])), max(1, round(f.bbox[3]))
+
+
+def clip_mask(f, aw, ah) -> Image.Image:
+    x0, y0, x1, y1 = f.atlas_rect(aw, ah)
+    m = Image.new("L", (x1 - x0, y1 - y0), 0)
+    d = ImageDraw.Draw(m)
+    for tri in f.triangles_px(aw, ah):
+        d.polygon(tri, fill=255)
+    return m
+
+
+def cut_part(atlas: Image.Image, f) -> Image.Image:
+    """Upright, straight-alpha part image at build size, clipped like the game draws it."""
+    aw, ah = atlas.size
+    rect = f.atlas_rect(aw, ah)
+    region = Image.frombytes("RGBa", (rect[2] - rect[0], rect[3] - rect[1]), atlas.crop(rect).tobytes())
+    out = Image.new("RGBA", region.size)
+    out.paste(region.convert("RGBA"), mask=clip_mask(f, aw, ah))
+    return out.resize(part_size(f), Image.Resampling.LANCZOS).transpose(Image.Transpose.FLIP_TOP_BOTTOM)
+
+
+def assemble_atlas(build, atlas: Image.Image) -> tuple[Image.Image, int]:
+    """Copy of the atlas with every generated part pasted over its original region."""
+    out = atlas.copy()
+    aw, ah = atlas.size
+    n = 0
+    for _, f, rel in frames(build):
+        src = NEW_PARTS / rel
+        if not src.exists():
+            continue
+        x0, y0, x1, y1 = f.atlas_rect(aw, ah)
+        img = Image.open(src).convert("RGBA").transpose(Image.Transpose.FLIP_TOP_BOTTOM)
+        img = img.resize((x1 - x0, y1 - y0), Image.Resampling.LANCZOS)
+        premult = Image.frombytes("RGBA", img.size, img.convert("RGBa").tobytes())
+        out.paste(premult, (x0, y0), clip_mask(f, aw, ah))
+        n += 1
+    return out, n
+
+
+def render(build, atlas, elements, size=420) -> Image.Image:
+    """Compose one anim frame; first element is drawn on top."""
+    out = Image.new("RGBA", (size, size))
+    cx, cy = size / 2, size * 0.8
+    cache = {}
+    for e in reversed(elements):
+        f = build.frame_at(e.symbol, e.frame)
+        if f is None:
+            continue
+        key = id(f)
+        if key not in cache:
+            cache[key] = cut_part(atlas, f)
+        p = cache[key]
+        w, h = p.size
+        a, b, c, d, tx, ty = e.matrix
+        ox, oy = f.bbox[0] - w / 2, f.bbox[1] - h / 2
+        fa, fb, fc = a, c, a * ox + c * oy + tx + cx
+        fd, fe, ff = b, d, b * ox + d * oy + ty + cy
+        det = fa * fe - fb * fd
+        if abs(det) < 1e-9:
+            continue
+        ia, ib, id_, ie = fe / det, -fb / det, -fd / det, fa / det
+        inv = (ia, ib, -(ia * fc + ib * ff), id_, ie, -(id_ * fc + ie * ff))
+        out.alpha_composite(p.transform((size, size), Image.Transform.AFFINE, inv, Image.Resampling.BILINEAR))
+    return out
+
+
+def cmd_extract(args):
+    _, build, atlas = load_build(args)
+    n = 0
+    for _, f, rel in frames(build):
+        dst = ORIG_PARTS / rel
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        cut_part(atlas, f).save(dst)
+        n += 1
+    print(f"wrote {n} parts to {ORIG_PARTS}")
+
+
+def photos() -> list[Path]:
+    ps = sorted(p for p in PHOTOS.iterdir() if p.suffix.lower() in PHOTO_EXT) if PHOTOS.is_dir() else []
+    if len(ps) > MAX_API_IMAGES - 1:
+        sys.exit(f"{len(ps)} photos in {PHOTOS}; the API takes at most {MAX_API_IMAGES - 1} next to the part")
+    return ps
+
+
+def to_canvas(part: Image.Image) -> tuple[Image.Image, tuple[int, int, int, int]]:
+    """Centre the part on a square transparent canvas; return it and the box the part occupies."""
+    scale = FILL * CANVAS / max(part.size)
+    w, h = max(1, round(part.width * scale)), max(1, round(part.height * scale))
+    box = ((CANVAS - w) // 2, (CANVAS - h) // 2, (CANVAS - w) // 2 + w, (CANVAS - h) // 2 + h)
+    canvas = Image.new("RGBA", (CANVAS, CANVAS))
+    canvas.paste(part.resize((w, h), Image.Resampling.LANCZOS), box[:2])
+    return canvas, box
+
+
+def png_bytes(img: Image.Image) -> bytes:
+    buf = io.BytesIO()
+    img.save(buf, "PNG")
+    return buf.getvalue()
+
+
+def cmd_generate(args):
+    if not ORIG_PARTS.is_dir():
+        sys.exit("run extract first")
+    wanted = set(args.symbols.split(",")) if args.symbols else None
+    todo = []
+    for src in sorted(ORIG_PARTS.glob("*/*.png")):
+        if wanted and src.parent.name not in wanted:
+            continue
+        dst = NEW_PARTS / src.relative_to(ORIG_PARTS)
+        if dst.exists() and not args.force:
+            continue
+        todo.append((src, dst))
+    if args.limit:
+        todo = todo[: args.limit]
+    refs = photos()
+    print(f"{len(todo)} API calls, model {args.model}, quality {args.quality}, {len(refs)} photos")
+    if args.dry_run:
+        for src, _ in todo:
+            print(" ", src.relative_to(ORIG_PARTS))
+        return
+    if not refs:
+        sys.exit(f"no photos in {PHOTOS}")
+    if not os.environ.get("OPENAI_API_KEY"):
+        sys.exit("OPENAI_API_KEY is not set")
+    from openai import OpenAI
+
+    client = OpenAI()
+    template = PROMPT.read_text()
+    photo_files = [(p.name, p.read_bytes(), mimetypes.guess_type(p.name)[0]) for p in refs]
+    for i, (src, dst) in enumerate(todo, 1):
+        part = Image.open(src).convert("RGBA")
+        canvas, box = to_canvas(part)
+        prompt = template.format(symbol=src.parent.name, nphotos=len(refs))
+        print(f"[{i}/{len(todo)}] {src.relative_to(ORIG_PARTS)}", flush=True)
+        res = client.images.edit(
+            model=args.model,
+            image=[("part.png", png_bytes(canvas), "image/png")] + photo_files,
+            prompt=prompt,
+            size=f"{CANVAS}x{CANVAS}",
+            background="transparent",
+            quality=args.quality,
+            output_format="png",
+        )
+        out = Image.open(io.BytesIO(base64.b64decode(res.data[0].b64_json))).convert("RGBA")
+        if out.size != (CANVAS, CANVAS):
+            out = out.resize((CANVAS, CANVAS), Image.Resampling.LANCZOS)
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        out.crop(box).resize(part.size, Image.Resampling.LANCZOS).save(dst)
+        (dst.parent / f"{dst.stem}.raw.png").write_bytes(png_bytes(out))
+
+
+def cmd_preview(args):
+    _, build, atlas = load_build(args)
+    new_atlas, n = assemble_atlas(build, atlas)
+    out = WORK / "preview"
+    out.mkdir(parents=True, exist_ok=True)
+    anim_zip, picks = PREVIEW_ANIMS
+    anims = klei.read_anims(zipfile.ZipFile(game_anim_dir(args) / anim_zip).read("anim.bin"))
+    rows = []
+    for name, frame in picks:
+        for a in (a for a in anims if a.name == name):
+            label = f"{name} {klei.FACINGS.get(a.facing, a.facing)} #{frame}"
+            fname = f"{name}-{a.facing}-{frame}"
+            els = a.frames[min(frame, len(a.frames) - 1)]
+            render(build, atlas, els).save(out / f"{fname}-orig.png")
+            render(build, new_atlas, els).save(out / f"{fname}-new.png")
+            rows.append((label, f"preview/{fname}-orig.png", f"preview/{fname}-new.png"))
+    parts = []
+    for sym, f, rel in frames(build):
+        stem = f"{sym}-{f.framenum}"
+        cut_part(new_atlas, f).save(out / f"part-{stem}.png")
+        raw = NEW_PARTS / rel.parent / f"{rel.stem}.raw.png"
+        raw_src = f"iriska/parts/{rel.parent}/{raw.name}" if raw.exists() else None
+        parts.append((stem, f"kittington/parts/{rel}", f"preview/part-{stem}.png", raw_src, (NEW_PARTS / rel).exists()))
+    page = WORK / "preview.html"
+    page.write_text(preview_html(rows, parts, n))
+    print(f"{n} generated parts applied; open {page}")
+
+
+def preview_html(rows, parts, n) -> str:
+    e = html.escape
+    comp = "".join(
+        f"<figure><figcaption>{e(lbl)}</figcaption><div class=pair><img src='{o}'><img src='{w}'></div></figure>"
+        for lbl, o, w in rows
+    )
+    cells = ""
+    for s, o, w, r, done in parts:
+        raw = f'<img src="{r}">' if r else ""
+        cls = "" if done else "todo"
+        cells += (
+            f'<figure class="{cls}"><figcaption>{e(s)}</figcaption><div class=pair>'
+            f'<img src="{o}"><img src="{w}">{raw}</div></figure>'
+        )
+    return f"""<!doctype html><html><head><meta charset=utf-8><title>Iriska art preview</title><style>
+:root{{color-scheme:light dark;--bg:#f4f1ea;--fg:#222;--card:#fff;--muted:#888}}
+@media (prefers-color-scheme:dark){{:root{{--bg:#1d1c1a;--fg:#eee;--card:#2a2926;--muted:#999}}}}
+body{{background:var(--bg);color:var(--fg);font:14px system-ui,sans-serif;margin:16px}}
+h2{{margin-top:32px}} .grid{{display:flex;flex-wrap:wrap;gap:12px}}
+figure{{background:var(--card);margin:0;padding:8px;border-radius:6px}} figure.todo{{opacity:.45}}
+figcaption{{font-size:12px;color:var(--muted);margin-bottom:4px}}
+.pair{{display:flex;gap:6px;align-items:flex-end}}
+img{{max-width:420px;background:repeating-conic-gradient(#ccc 0 25%,#fff 0 50%) 0 0/16px 16px}}
+</style></head><body>
+<h1>Iriska art preview</h1>
+<p>{n} generated parts applied. Left: Kittington, right: Iriska as the game will draw it
+(clipped to the original part outline).
+Part cards also show the raw API output; faded cards have no generated part yet.</p>
+<h2>Poses</h2><div class=grid>{comp}</div>
+<h2>Parts</h2><div class=grid>{cells}</div>
+</body></html>"""
+
+
+def cmd_build(args):
+    raw, build, atlas = load_build(args)
+    new_atlas, n = assemble_atlas(build, atlas)
+    MOD_ANIM.mkdir(parents=True, exist_ok=True)
+    dst = MOD_ANIM / f"{NEW_BUILD_NAME}.zip"
+    with zipfile.ZipFile(dst, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("build.bin", klei.rename_build(raw, NEW_BUILD_NAME))
+        z.writestr("atlas-0.tex", klei.write_ktex(new_atlas))
+    print(f"{n} generated parts applied; wrote {dst}")
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--game", help="DST install dir (default: Steam library under ~/.local/share/Steam)")
+    sub = p.add_subparsers(required=True)
+    sub.add_parser("extract", help="cut Kittington parts into work/kittington/parts").set_defaults(fn=cmd_extract)
+    g = sub.add_parser("generate", help="redraw parts from photos via the OpenAI image API")
+    g.add_argument("--symbols", help="comma-separated symbol names, e.g. head,ear")
+    g.add_argument("--limit", type=int, help="stop after this many calls")
+    g.add_argument("--model", default="gpt-image-2.6-sunburst")
+    g.add_argument("--quality", default="high", choices=["low", "medium", "high", "xhigh", "max"])
+    g.add_argument("--force", action="store_true", help="regenerate parts that already exist")
+    g.add_argument("--dry-run", action="store_true", help="list the calls without making them")
+    g.set_defaults(fn=cmd_generate)
+    sub.add_parser("preview", help="write work/preview.html").set_defaults(fn=cmd_preview)
+    sub.add_parser("build", help=f"write mod/anim/{NEW_BUILD_NAME}.zip").set_defaults(fn=cmd_build)
+    args = p.parse_args()
+    args.fn(args)
+
+
+if __name__ == "__main__":
+    main()

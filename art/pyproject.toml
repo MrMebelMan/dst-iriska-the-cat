@@ -1,0 +1,15 @@
+[project]
+name = "iriska-art"
+version = "0.1.0"
+description = "Art pipeline for the Iriska DST mod"
+requires-python = ">=3.12"
+dependencies = ["openai>=3.60.0", "pillow>=13.0.0"]
+
+[tool.uv]
+package = false
+
+[tool.ruff]
+line-length = 120
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP"]

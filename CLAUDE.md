@@ -9,7 +9,7 @@ Multiplayer DST mod that adds Iriska, a cat. One Iriska per world, shared by all
 
 ## Layout
 - `mod/`: the mod folder as the game loads it (not created yet). `modinfo.lua`, `modmain.lua`, `scripts/prefabs/`, `scripts/brains/`, `scripts/stategraphs/`, `anim/iriska_build.zip` (written by `art/`).
-- `art/`: art pipeline (Python, uv). `klei.py` reads/writes KTEX textures, `build.bin`, `anim.bin`; `iriska_art.py` is the CLI; `prompt.txt` is the image prompt template; `photos/` holds the cat photos (max 15).
+- `art/`: art pipeline (Python, uv). `klei.py` reads/writes KTEX textures, `build.bin`, `anim.bin`; `iriska_art.py` is the CLI; `prompt.txt` is the image prompt template; `prompts/<symbol>.txt` adds instructions for one part (e.g. `eye`); `photos/` holds the cat photos (max 15).
 - `art/work/`, `ref/`: generated, gitignored.
 
 ## Game paths (this machine)

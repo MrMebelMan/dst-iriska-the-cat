@@ -21,6 +21,7 @@ ORIG_PARTS = WORK / "kittington" / "parts"
 NEW_PARTS = WORK / "iriska" / "parts"
 PHOTOS = ROOT / "photos"
 PROMPT = ROOT / "prompt.txt"
+PART_NOTES = ROOT / "prompts"
 MOD_ANIM = ROOT.parent / "mod" / "anim"
 
 SRC_BUILD = "kittington_build.zip"
@@ -212,6 +213,9 @@ def cmd_generate(args):
         part = Image.open(src).convert("RGBA")
         canvas, box = to_canvas(part)
         prompt = template.format(symbol=src.parent.name, nphotos=len(refs))
+        notes = PART_NOTES / f"{src.parent.name}.txt"
+        if notes.exists():
+            prompt += "\nInstructions for this part (these override the ones above):\n" + notes.read_text()
         print(f"[{i}/{len(todo)}] {src.relative_to(ORIG_PARTS)}", flush=True)
         res = client.images.edit(
             model=args.model,

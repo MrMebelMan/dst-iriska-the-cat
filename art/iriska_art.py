@@ -31,6 +31,8 @@ VARIANTS = WORK / "iriska" / "variants"
 MOD_ANIM = ROOT.parent / "mod" / "anim"
 
 SRC_BUILD = "kittington_build.zip"
+PREVIEW_LOOPS = 2
+PREVIEW_CANVAS = 700
 PREVIEW_ANIMS = ["kittington_basic.zip", "kittington_emotes.zip", "kittington_traits.zip"]
 RECOLOUR_FROM = "body"
 RECOLOUR_WINDOW = 200
@@ -62,9 +64,9 @@ FACE_SYMBOLS = (
 )  # placed closer to the head anchor by the head's scale, in every anim frame
 TAIL_SYMBOLS = ("catcoon_tail", "catcoon_tail_flick")
 TAIL_WRAPPED = {("catcoon_tail", 3)}  # sleep_loop: tail wrapped around the front, base hooks back onto the body
-TAIL_PUFF = {("catcoon_tail", 1): 1.9}  # bristled combat tail, drawn by Kittington as a wide brush overlapping the body
+TAIL_PUFF = {("catcoon_tail", 1): 1.3}  # bristled combat tail, drawn by Kittington as a wide brush overlapping the body
 TAIL_TRIM = {
-    ("catcoon_tail", 1): 0.3
+    ("catcoon_tail", 1): 0.12
 }  # share of the traced tail cut from the base so it starts at the body, not the ground
 TAIL_HOLD = {0: 1}  # frame 0 is the long idle hold; draw it exactly like frame 1 so the swish starts without a jump
 TAIL_ANIMATED = {
@@ -623,6 +625,23 @@ def rotate_matrix(m, angle: float):
     return (cs * a - sn * b, sn * a + cs * b, cs * c - sn * d, sn * c + cs * d, tx, ty)
 
 
+def preview_clips(args):
+    """(name, facing, anims) per clip; X_pre/X_loop/X_pst of one facing are joined as pre, loop x PREVIEW_LOOPS, pst."""
+    clips, groups = [], {}
+    for anim_zip in PREVIEW_ANIMS:
+        for a in iriska_anims(args, anim_zip).anims:
+            stem, _, part = a.name.rpartition("_")
+            if part in ("pre", "loop", "pst"):
+                groups.setdefault((stem, a.facing), {})[part] = a
+            elif len(a.frames) > 4:
+                clips.append((a.name, a.facing, [a]))
+    for (stem, facing), g in groups.items():
+        seq = ([g["pre"]] if "pre" in g else []) + ([g["loop"]] * PREVIEW_LOOPS if "loop" in g else [])
+        seq += [g["pst"]] if "pst" in g else []
+        clips.append((stem, facing, seq))
+    return sorted(clips, key=lambda c: (c[0], c[1]))
+
+
 def cmd_preview(args):
     _, build, atlas = load_build(args)
     new_build, new_atlas, n = assemble(build, atlas)
@@ -630,16 +649,30 @@ def cmd_preview(args):
     out.mkdir(parents=True, exist_ok=True)
     rows = []
     cache = {}
-    for anim_zip in PREVIEW_ANIMS:
-        for a in iriska_anims(args, anim_zip).anims:
-            if len(a.frames) <= 4:
-                continue
-            fname = f"{a.name}-{a.facing}"
-            imgs = [render(new_build, new_atlas, els, cache) for els in a.frames]
-            imgs[0].save(
-                out / f"{fname}.webp", save_all=True, append_images=imgs[1:], duration=round(1000 / a.framerate), loop=0
+    for name, facing, seq in preview_clips(args):
+        imgs = [render(new_build, new_atlas, els, cache, size=PREVIEW_CANVAS) for a in seq for els in a.frames]
+        box = None
+        for im in imgs:
+            b = ImageChops.difference(im.convert("RGB"), Image.new("RGB", im.size, "white")).getbbox()
+            box = (
+                b
+                if box is None or b is None
+                else (min(box[0], b[0]), min(box[1], b[1]), max(box[2], b[2]), max(box[3], b[3]))
             )
-            rows.append((f"{a.name} {klei.FACINGS.get(a.facing, a.facing)}", f"preview/{fname}.webp"))
+        pad = 10
+        box = (
+            (box[0] - pad, box[1] - pad, box[2] + pad, box[3] + pad) if box else (0, 0, PREVIEW_CANVAS, PREVIEW_CANVAS)
+        )
+        imgs = [im.crop(box) for im in imgs]
+        fname = f"{name}-{facing}"
+        imgs[0].save(
+            out / f"{fname}.webp",
+            save_all=True,
+            append_images=imgs[1:],
+            duration=round(1000 / seq[0].framerate),
+            loop=0,
+        )
+        rows.append((f"{name} {klei.FACINGS.get(facing, facing)}", f"preview/{fname}.webp"))
     parts = []
     for sym, f, rel in frames(new_build):
         stem = f"{sym}-{f.framenum}"

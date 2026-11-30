@@ -39,7 +39,7 @@ uv run python iriska_art.py generate --symbols eye --frames 0,4 --variant lidded
 uv run python iriska_art.py variants                # work/variants.html: idle front/side for current + each variant
 uv run python iriska_art.py use-variant lidded      # copy a variant's parts into work/iriska/parts
 uv run python iriska_art.py blank --symbols mask        # part not drawn at all (Kittington's catcoon bandit mask; Iriska has none)
-uv run python iriska_art.py preview                 # work/preview.html: animations (animated WebP) + every part, Kittington vs Iriska
+uv run python iriska_art.py preview                 # work/preview.html: every animation of the iriska bank as an auto-cropped WebP (X_pre/X_loop/X_pst joined into one clip) + every part
 uv run python iriska_art.py build                   # ../mod/anim/iriska_build.zip (atlas-0 + atlas-1) and iriska_{basic,emotes,traits}.zip
 ```
 - `generate` skips parts that already exist (`--force` redoes them); outputs go to `work/iriska/parts/`, the raw 1024px API image next to each as `*.raw.png`. Delete a part file to regenerate it.

@@ -1,5 +1,7 @@
 # Iriska The Cat
 
+<img src="workshop_preview.jpg" alt="Iriska in game" width="320">
+
 A Don't Starve Together mod that adds Iriska, a chubby fluffy cat, to your world. There is one Iriska per world, shared by all players. She appears near the portal and follows whoever fed her last.
 
 What she does:

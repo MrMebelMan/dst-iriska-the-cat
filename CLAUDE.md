@@ -12,9 +12,9 @@ Multiplayer DST mod that adds Iriska, a cat. One Iriska per world, shared by all
 ## Layout
 - `mod/`: the mod folder as the game loads it.
   - `modinfo.lua`, `modmain.lua` (assets, strings, adds `iriskaspawner` to the forest world).
-  - `scripts/prefabs/iriska.lua`: adapted `MakeCritter` (critter_kitten): bank `iriska`, build `iriska_build`, tag `fedbyall` (anyone may feed her), feeding sets the feeder as follower leader, sleep tests work without a leader, knownlocation `home`.
-  - `scripts/brains/iriskabrain.lua`: game `crittersbrain` copy; without a leader she wanders around `home`.
-  - `scripts/stategraphs/SGiriska.lua`: game `SGcritter_kitten` copy (kittington sounds), requires the game's `SGcritter_common`.
+  - `scripts/prefabs/iriska.lua`: adapted `MakeCritter` (critter_kitten): bank `iriska`, build `iriska_build`, tag `fedbyall` (anyone may feed her), feeding sets the feeder as follower leader and queues the meowing cute emote, knownlocation `home`. She sleeps (night or daytime nap) only without a leader or when the leader is settled: stayed within `SETTLE_RADIUS` for `SETTLE_TIME`, i.e. at base, not exploring.
+  - `scripts/brains/iriskabrain.lua`: game `crittersbrain` copy; pounces (playful state) on butterflies/birds near her leader even while the leader moves, follows tightly while the leader moves, roams around an idle leader; without a leader she pounces and wanders around `home`. The roam `Follow` max distance must equal the `Wander` distance: past it, `Wander` walks straight to the leader's position and pushes against the player.
+  - `scripts/stategraphs/SGiriska.lua`: game `SGcritter_kitten` copy with Iriska's sounds and emote pool, requires the game's `SGcritter_common`.
   - `scripts/components/iriskaspawner.lua`: forest-only world component; on load and at every new day, spawns her at the `multiplayer_portal` if no `iriska` exists (next to the first joining player if there is no portal). Critters have no health, so she can't die; the daily check covers removal.
   - `anim/`: zips written by `art/ build`.
 - `art/`: art pipeline (Python, uv). `klei.py` reads/writes KTEX textures, `build.bin`, `anim.bin`; `iriska_art.py` is the CLI; `prompt.txt` is the image prompt template; `prompts/<symbol>.txt` adds instructions for one part (e.g. `eye`); `photos/` holds the cat photos (max 15).
@@ -72,7 +72,7 @@ uv run python iriska_art.py build                   # ../mod/anim/iriska_build.z
 - FMOD Designer 4.44 ships only in the Windows depot of Steam's *Don't Starve Mod Tools* (app 245850): force Proton for it in Steam so the Windows files download (`mod_tools/FMOD_Designer`). Wine prefix: `art/work/wine`.
 - Run: `nix-shell -p wineWow64Packages.stable ffmpeg --run "nix-shell shell.nix --run 'uv run python iriska_art.py sound'"` (shell.nix can't be combined with `-p`).
 - Template: derived once from a real DST mod project (new GUIDs); events are 3D one-shots (`x_3d`, sound loopmode 1, min 3 / max 30 distance) in category `set_sfx/creature`, so the game's SFX volume applies.
-- In `SGiriska.lua`: cute emote and an occasional idle meow -> `meow`, hungry -> `meow_annoyed`, nuzzle and pet -> `murr`, combat loop -> `hiss`.
+- In `SGiriska.lua`: cute emote (also after every meal) and an occasional idle meow -> `meow`, hungry -> `meow_annoyed`, nuzzle and pet -> `murr`, combat loop -> `hiss`.
 
 ## Testing in game
 1. DST ignores a symlinked mod folder. Make `<game>/mods/iriska` a real folder whose entries link back: `for f in modinfo.lua modmain.lua modicon.tex modicon.xml scripts anim sound; do ln -s ~/dst/mod/$f "<game>/mods/iriska/$f"; done` (new top-level files in `mod/` need a new link).

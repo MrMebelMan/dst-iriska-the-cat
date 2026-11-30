@@ -18,6 +18,11 @@ local NAP_COOLDOWN = 240
 local NAP_MIN, NAP_MAX = 30, 90
 local NAP_NEAR_LEADER = 5
 
+-- she only sleeps once her leader has stayed within SETTLE_RADIUS for SETTLE_TIME (at base, not exploring)
+local SETTLE_CHECK_PERIOD = 2
+local SETTLE_RADIUS = 12
+local SETTLE_TIME = 60
+
 local HUNGRY_PERISH_PERCENT = 0.5
 local STARVING_PERISH_PERCENT = 0.2
 
@@ -28,6 +33,27 @@ end
 local function IsLeaderSleeping(inst)
     local leader = GetLeader(inst)
     return leader ~= nil and leader:HasTag("sleeping")
+end
+
+local function TrackLeaderSettled(inst)
+    local leader = GetLeader(inst)
+    if leader == nil then
+        inst._settleleader = nil
+        return
+    end
+    local pos = leader:GetPosition()
+    if leader ~= inst._settleleader or distsq(pos, inst._settlepos) > SETTLE_RADIUS * SETTLE_RADIUS then
+        inst._settleleader = leader
+        inst._settlepos = pos
+        inst._settletime = GetTime()
+    end
+end
+
+local function IsLeaderSettled(inst)
+    local leader = GetLeader(inst)
+    return leader == nil
+        or leader:HasTag("sleeping")
+        or (leader == inst._settleleader and GetTime() - inst._settletime > SETTLE_TIME)
 end
 
 local function IsNapping(inst)
@@ -54,6 +80,7 @@ local function ShouldSleep(inst)
         return DefaultSleepTest(inst)
     end
     return (DefaultSleepTest(inst) or IsLeaderSleeping(inst))
+        and IsLeaderSettled(inst)
         and inst.components.follower:IsNearLeader(SLEEP_NEAR_LEADER_DISTANCE)
 end
 
@@ -75,6 +102,8 @@ local function oneat(inst, food, feeder)
     if feeder ~= nil and feeder:IsValid() and feeder:HasTag("player") then
         inst.components.follower:SetLeader(feeder)
     end
+    -- eat state ends in the cute emote, which meows
+    inst.sg.mem.queuethankyou = true
 end
 
 local function GetPeepChance(inst)
@@ -109,14 +138,14 @@ local function LeaderIsIdle(leader)
     return leader.components.locomotor == nil or not leader.components.locomotor:WantsToMoveForward()
 end
 
--- daytime nap when nobody needs her: no leader, or the leader is standing next to her
+-- daytime nap when nobody needs her: no leader, or a settled leader standing next to her
 local function TryNap(inst)
     if TheWorld.state.isnight or inst.components.sleeper:IsAsleep() or inst.sg:HasStateTag("busy")
         or GetTime() - (inst._lastnap or -NAP_COOLDOWN) < NAP_COOLDOWN or math.random() > NAP_CHANCE then
         return
     end
     local leader = GetLeader(inst)
-    if leader ~= nil and not (inst.components.follower:IsNearLeader(NAP_NEAR_LEADER) and LeaderIsIdle(leader)) then
+    if leader ~= nil and not (inst.components.follower:IsNearLeader(NAP_NEAR_LEADER) and LeaderIsIdle(leader) and IsLeaderSettled(inst)) then
         return
     end
     inst._lastnap = GetTime()
@@ -218,6 +247,7 @@ local function fn()
 
     inst:DoTaskInTime(0, RememberHome)
     inst:DoPeriodicTask(NAP_CHECK_PERIOD, TryNap, math.random() * NAP_CHECK_PERIOD)
+    inst:DoPeriodicTask(SETTLE_CHECK_PERIOD, TrackLeaderSettled)
 
     return inst
 end

@@ -7,14 +7,15 @@ require "behaviours/leash"
 local WANDER_HOME_DIST = 8
 
 local OWNER_IDLE_GRACE = 5         -- seconds the leader must stand still before she roams
-local ROAM_TARGET_DIST = 6
-local ROAM_MAX_DIST = 9
-local ROAM_WANDER_DIST = 6
+local ROAM_TARGET_DIST = 4
+local ROAM_WANDER_DIST = 7         -- also the roam follow distance: Wander walks straight onto the owner when further
 local AFFECTION_CHECK_PERIOD = 4
 
 local POUNCE_FIND_DIST = 8
 local POUNCE_REACH = 2.5
 local POUNCE_COOLDOWN = 45
+local POUNCE_RETRY = 5
+local POUNCE_OWNER_DIST = 10
 local PREY_ONEOF_TAGS = {"butterfly", "bird"}
 local PREY_CANT_TAGS = {"INLIMBO"}
 
@@ -62,8 +63,12 @@ local function FindPrey(self)
     if self.inst.sg:HasStateTag("busy") or GetTime() < (self.nextpouncetime or 0) then
         return false
     end
-    if self.prey == nil or not self.prey:IsValid() or self.prey:IsInLimbo() then
-        self.prey = FindEntity(self.inst, POUNCE_FIND_DIST, nil, nil, PREY_CANT_TAGS, PREY_ONEOF_TAGS)
+    local owner = GetOwner(self.inst)
+    local function nearowner(prey)
+        return owner == nil or prey:IsNear(owner, POUNCE_OWNER_DIST)
+    end
+    if self.prey == nil or not self.prey:IsValid() or self.prey:IsInLimbo() or not nearowner(self.prey) then
+        self.prey = FindEntity(self.inst, POUNCE_FIND_DIST, nearowner, nil, PREY_CANT_TAGS, PREY_ONEOF_TAGS)
     end
     return self.prey ~= nil
 end
@@ -73,11 +78,13 @@ local function GetPreyPos(self)
 end
 
 local function Pounce(self)
-    self.nextpouncetime = GetTime() + POUNCE_COOLDOWN
     local prey = self.prey
     self.prey = nil
-    if prey ~= nil and prey:IsValid() and not self.inst.sg:HasStateTag("busy") then
+    if prey ~= nil and prey:IsValid() and not prey:IsInLimbo() and not self.inst.sg:HasStateTag("busy") then
+        self.nextpouncetime = GetTime() + POUNCE_COOLDOWN
         self.inst.sg:GoToState("playful", prey)
+    else
+        self.nextpouncetime = GetTime() + POUNCE_RETRY
     end
 end
 
@@ -278,14 +285,14 @@ function IriskaBrain:OnStart()
                             StandStill(self.inst),
                         },
                     }),
-                WhileNode(function() return not OwnerIsIdle(self) end, "Owner Moving",
-                    Follow(self.inst, function() return GetOwner(self.inst) end, 0, TARGET_FOLLOW_DIST, MAX_FOLLOW_DIST)),
-                Follow(self.inst, function() return GetOwner(self.inst) end, 0, ROAM_TARGET_DIST, ROAM_MAX_DIST),
                 WhileNode(function() return FindPrey(self) end, "Pounce",
                     PriorityNode{
                         Leash(self.inst, function() return GetPreyPos(self) end, POUNCE_REACH, POUNCE_REACH, true),
                         ActionNode(function() Pounce(self) end),
                     }),
+                WhileNode(function() return not OwnerIsIdle(self) end, "Owner Moving",
+                    Follow(self.inst, function() return GetOwner(self.inst) end, 0, TARGET_FOLLOW_DIST, MAX_FOLLOW_DIST)),
+                Follow(self.inst, function() return GetOwner(self.inst) end, 0, ROAM_TARGET_DIST, ROAM_WANDER_DIST),
                 WhileNode(function() return WantsAffection(self) end, "Affection",
                     DoAction(self.inst, LoveOwner)),
                 WhileNode(function() return OwnerIsIdle(self) end, "Roam Near Owner",

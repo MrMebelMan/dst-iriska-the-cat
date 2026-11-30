@@ -1,4 +1,5 @@
 - This is one eye. Kittington's eyes are flat white shapes with a white glow; Iriska's must look like her real eyes in the photos.
-- If the shape is an open eye (an oval, round or squinting shape): draw a green-yellow iris filling it, a dark vertical slit pupil, a thin black ink outline and a small white highlight. No white glow around it.
-- If the shape is a thin curved line (a closed eye): draw it as a dark brown-black ink line of the same curve.
+- Draw ONLY the eyeball itself: no fur, no eyelids, no brows, no ring or rim of any kind around it. The eye fills the shape edge to edge and everything outside it is transparent.
+- Open eye (an oval, round or squinting shape): green-yellow iris filling the whole shape, a dark vertical slit pupil, a thin black ink outline and a small white highlight. No glow.
+- Closed eye (a thin curved line): a dark brown-black ink line of the same curve.
 - Keep the exact shape and size of the eye opening.

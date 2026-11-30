@@ -11,7 +11,7 @@ import sys
 import zipfile
 from pathlib import Path
 
-from PIL import Image, ImageDraw
+from PIL import Image, ImageChops, ImageDraw, ImageFilter
 
 import klei
 
@@ -37,7 +37,8 @@ DEFAULT_GAME = Path.home() / ".local/share/Steam/steamapps/common/Don't Starve T
 CANVAS = 1024
 FILL = 0.8
 FIT_ALPHA = 32
-NO_FIT = {"mask"}  # drawn with a different footprint than Kittington's, so not stretched
+CORE_ALPHA = 200
+CORE_ONLY = {"eye"}  # Kittington's glow halo is not part of the shape
 PHOTO_EXT = {".png", ".jpg", ".jpeg", ".webp"}
 MAX_API_IMAGES = 16
 
@@ -89,13 +90,17 @@ def cut_part(atlas: Image.Image, f) -> Image.Image:
     return out.resize(part_size(f), Image.Resampling.LANCZOS).transpose(Image.Transpose.FLIP_TOP_BOTTOM)
 
 
-def opaque_box(img: Image.Image):
-    return img.getchannel("A").point(lambda a: 255 if a > FIT_ALPHA else 0).getbbox()
+def opaque_mask(img: Image.Image, thresh: int) -> Image.Image:
+    return img.getchannel("A").point(lambda a: 255 if a > thresh else 0)
 
 
-def fit_to(new: Image.Image, orig: Image.Image) -> Image.Image:
-    """Stretch the drawn area of `new` onto the drawn area of `orig`."""
-    src, dst = opaque_box(new), opaque_box(orig)
+def opaque_box(img: Image.Image, thresh: int = FIT_ALPHA):
+    return opaque_mask(img, thresh).getbbox()
+
+
+def fit_to(new: Image.Image, orig: Image.Image, thresh: int = FIT_ALPHA) -> Image.Image:
+    """Stretch the drawn area of `new` onto the area of `orig` more opaque than `thresh`."""
+    src, dst = opaque_box(new), opaque_box(orig, thresh)
     if not src or not dst:
         return new
     out = Image.new("RGBA", orig.size)
@@ -114,8 +119,13 @@ def assemble_atlas(build, atlas: Image.Image) -> tuple[Image.Image, int]:
             continue
         x0, y0, x1, y1 = f.atlas_rect(aw, ah)
         img = Image.open(src).convert("RGBA")
-        if sym not in NO_FIT:
-            img = fit_to(img, cut_part(atlas, f))
+        orig = cut_part(atlas, f)
+        if sym in CORE_ONLY:
+            img = fit_to(img, orig, CORE_ALPHA)
+            core = opaque_mask(orig, CORE_ALPHA).filter(ImageFilter.GaussianBlur(1))
+            img.putalpha(ImageChops.multiply(img.getchannel("A"), core))
+        else:
+            img = fit_to(img, orig)
         img = img.transpose(Image.Transpose.FLIP_TOP_BOTTOM)
         img = img.resize((x1 - x0, y1 - y0), Image.Resampling.LANCZOS)
         premult = Image.frombytes("RGBA", img.size, img.convert("RGBa").tobytes())
@@ -289,6 +299,18 @@ def cmd_recolour(args):
     print(f"recoloured {n} parts using '{args.source}' colours")
 
 
+def cmd_blank(args):
+    _, build, atlas = load_build(args)
+    wanted = set(args.symbols.split(","))
+    n = 0
+    for sym, f, rel in frames(build):
+        if sym in wanted:
+            (NEW_PARTS / rel).parent.mkdir(parents=True, exist_ok=True)
+            Image.new("RGBA", part_size(f)).save(NEW_PARTS / rel)
+            n += 1
+    print(f"blanked {n} parts")
+
+
 def cmd_preview(args):
     _, build, atlas = load_build(args)
     new_atlas, n = assemble_atlas(build, atlas)
@@ -387,6 +409,9 @@ def main():
     r.add_argument("--source", default=RECOLOUR_FROM, help="symbol whose generated frames supply the colours")
     r.add_argument("--force", action="store_true", help="overwrite parts that already exist")
     r.set_defaults(fn=cmd_recolour)
+    bl = sub.add_parser("blank", help="replace parts with transparent images (part not drawn)")
+    bl.add_argument("--symbols", required=True, help="comma-separated symbol names, e.g. mask")
+    bl.set_defaults(fn=cmd_blank)
     sub.add_parser("preview", help="write work/preview.html").set_defaults(fn=cmd_preview)
     sub.add_parser("build", help=f"write mod/anim/{NEW_BUILD_NAME}.zip").set_defaults(fn=cmd_build)
     args = p.parse_args()

@@ -10,6 +10,8 @@ Assets = {
     Asset("ANIM", "anim/iriska_emotes.zip"),
     Asset("ANIM", "anim/iriska_traits.zip"),
     Asset("ANIM", "anim/iriska_jump.zip"),
+    Asset("SOUNDPACKAGE", "sound/iriska.fev"),
+    Asset("SOUND", "sound/iriska.fsb"),
 }
 
 STRINGS.NAMES.IRISKA = "Iriska"

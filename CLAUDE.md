@@ -49,6 +49,7 @@ uv run python iriska_art.py use-variant lidded      # copy a variant's parts int
 uv run python iriska_art.py extra leg_up               # 1 API call: a part Kittington doesn't have (prompts/extra/leg_up.txt) -> work/iriska/extra/leg_up.png, added as symbol leg_up on atlas-1
 uv run python iriska_art.py blank --symbols mask        # part not drawn at all (Kittington's catcoon bandit mask; Iriska has none)
 uv run python iriska_art.py preview                 # work/preview.html: every animation of the iriska bank as an auto-cropped WebP (X_pre/X_loop/X_pst joined into one clip) + every part
+uv run python iriska_art.py sound                   # ../sounds/*.mp3 -> ../mod/sound/iriska.fev + iriska.fsb (needs wine + ffmpeg, see Sound)
 uv run python iriska_art.py icon                    # ../mod/modicon.tex + modicon.xml (128x128 front idle frame; preview work/modicon.png)
 uv run python iriska_art.py build                   # ../mod/anim/iriska_build.zip (atlas-0 + atlas-1) and iriska_{basic,emotes,traits,jump}.zip
 ```
@@ -65,8 +66,16 @@ uv run python iriska_art.py build                   # ../mod/anim/iriska_build.z
 - `emote_hoba` (new anim in `iriska_emotes`): sitting front pose from `emote_lick` frame 0; the hind leg is replaced by the `leg_up` extra symbol, which unfolds from the hip to straight up, holds about 2 s, folds back (`HOBA_*` settings). The mod still has to add it to her random emotes.
 - Tail: `tail.py` skeletonises each Kittington tail frame (scikit-image), orders the centreline from the anchor, and samples the strip by arc length and signed distance, so all 73 frames show the same tail.
 
+## Sound
+- DST plays only FMOD Ex events: `sound/iriska.fev` (event list, FEV4) + `sound/iriska.fsb` (audio, FSB5), registered in `modmain.lua` as `Asset("SOUNDPACKAGE", ...)` / `Asset("SOUND", ...)`. Events play as `iriska/iriska/<event>` (project/group/event).
+- Recordings live in `sounds/*.mp3`. `iriska_art.py sound` converts them to 16-bit mono 44.1 kHz WAV, groups them into events by file name (`sound.EVENT_RULES`: annoyed/plead -> `meow_annoyed`, murr/purr -> `murr`, angry/attack/hiss -> `hiss`, everything else -> `meow`), fills `art/sound_template.fdp` and builds with FMOD Designer's `fmod_designercl.exe` under Wine. Each event's sound definition is `shuffle`: all its recordings play in random order before any repeats.
+- FMOD Designer 4.44 ships only in the Windows depot of Steam's *Don't Starve Mod Tools* (app 245850): force Proton for it in Steam so the Windows files download (`mod_tools/FMOD_Designer`). Wine prefix: `art/work/wine`.
+- Run: `nix-shell -p wineWow64Packages.stable ffmpeg --run "nix-shell shell.nix --run 'uv run python iriska_art.py sound'"` (shell.nix can't be combined with `-p`).
+- Template: derived once from a real DST mod project (new GUIDs); events are 3D one-shots (`x_3d`, sound loopmode 1, min 3 / max 30 distance) in category `set_sfx/creature`, so the game's SFX volume applies.
+- In `SGiriska.lua`: cute emote and an occasional idle meow -> `meow`, hungry -> `meow_annoyed`, nuzzle and pet -> `murr`, combat loop -> `hiss`.
+
 ## Testing in game
-1. DST ignores a symlinked mod folder. Make `<game>/mods/iriska` a real folder whose entries link back: `for f in modinfo.lua modmain.lua modicon.tex modicon.xml scripts anim; do ln -s ~/dst/mod/$f "<game>/mods/iriska/$f"; done` (new top-level files in `mod/` need a new link).
+1. DST ignores a symlinked mod folder. Make `<game>/mods/iriska` a real folder whose entries link back: `for f in modinfo.lua modmain.lua modicon.tex modicon.xml scripts anim sound; do ln -s ~/dst/mod/$f "<game>/mods/iriska/$f"; done` (new top-level files in `mod/` need a new link).
 2. Start DST, Mods: enable Iriska, host a world.
 3. Check `master_server_log.txt` / `client_log.txt` for Lua errors.
 4. Console (backtick key, on the host): `c_findnext("iriska")` to locate her, `c_give("fishsticks")` to get food, `TheWorld:PushEvent("ms_nextphase")` to step dusk/night.

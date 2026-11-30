@@ -1,6 +1,14 @@
 require("stategraphs/commonstates")
 require("stategraphs/SGcritter_common")
 
+local SOUND_MEOW = "iriska/iriska/meow"
+local SOUND_MEOW_ANNOYED = "iriska/iriska/meow_annoyed"
+local SOUND_MURR = "iriska/iriska/murr"
+local SOUND_HISS = "iriska/iriska/hiss"
+
+local IDLE_MEOW_CHANCE = 0.05
+local IDLE_MEOW_DELAY = 30
+
 local EMOTE_CHANCE = 0.25
 local EMOTE_CHANCE_PLAYFUL = 0.35
 local EMOTE_DELAY = 15
@@ -47,14 +55,18 @@ local emotes =
 	{ anim="emote_cute",
       timeline=
  		{
-			TimeEvent(7*FRAMES, function(inst) inst.SoundEmitter:PlaySound("dontstarve_DLC001/creatures/together/kittington/emote") end),
-			TimeEvent(26*FRAMES, function(inst) inst.SoundEmitter:PlaySound("dontstarve_DLC001/creatures/together/kittington/emote") end),
+			TimeEvent(7*FRAMES, function(inst) inst.SoundEmitter:PlaySound(SOUND_MEOW) end),
 		},
 	},
 }
 
 local function PlayIdle(inst)
 	inst.AnimState:PlayAnimation("idle_loop")
+	local t = GetTime()
+	if math.random() < IDLE_MEOW_CHANCE and t - (inst.sg.mem.prevmeowtime or 0) > IDLE_MEOW_DELAY then
+		inst.sg.mem.prevmeowtime = t
+		inst.SoundEmitter:PlaySound(SOUND_MEOW)
+	end
 end
 
 -- SGCritterStates.AddIdle (SGcritter_common) with more frequent emotes
@@ -121,18 +133,17 @@ table.insert(states, State{
 SGCritterStates.AddRandomEmotes(states, emotes)
 SGCritterStates.AddEmote(states, "cute",
 		{
-			TimeEvent(7*FRAMES, function(inst) inst.SoundEmitter:PlaySound("dontstarve_DLC001/creatures/together/kittington/emote") end),
-			TimeEvent(26*FRAMES, function(inst) inst.SoundEmitter:PlaySound("dontstarve_DLC001/creatures/together/kittington/emote") end),
+			TimeEvent(7*FRAMES, function(inst) inst.SoundEmitter:PlaySound(SOUND_MEOW) end),
 		})
 SGCritterStates.AddPetEmote(states,
 	{
-		TimeEvent(9*FRAMES, function(inst) inst.SoundEmitter:PlaySound("dontstarve_DLC001/creatures/together/kittington/emote_nuzzle") end),
+		TimeEvent(9*FRAMES, function(inst) inst.SoundEmitter:PlaySound(SOUND_MURR) end),
 	})
 SGCritterStates.AddCombatEmote(states,
 		{
 			loop =
 			{
-				TimeEvent(19*FRAMES, function(inst) inst.SoundEmitter:PlaySound("dontstarve_DLC001/creatures/together/kittington/hiss") end),
+				TimeEvent(19*FRAMES, function(inst) inst.SoundEmitter:PlaySound(SOUND_HISS) end),
 			},
 		})
 SGCritterStates.AddPlayWithOtherCritter(states, events,
@@ -153,12 +164,11 @@ SGCritterStates.AddEat(states,
         })
 SGCritterStates.AddHungry(states,
         {
-            TimeEvent(23*FRAMES, function(inst) inst.SoundEmitter:PlaySound("dontstarve_DLC001/creatures/together/kittington/disstress") end),
-            TimeEvent(43*FRAMES, function(inst) inst.SoundEmitter:PlaySound("dontstarve_DLC001/creatures/together/kittington/disstress") end),
+            TimeEvent(23*FRAMES, function(inst) inst.SoundEmitter:PlaySound(SOUND_MEOW_ANNOYED) end),
         })
 SGCritterStates.AddNuzzle(states, actionhandlers,
         {
-            TimeEvent(12*FRAMES, function(inst) inst.SoundEmitter:PlaySound("dontstarve_DLC001/creatures/together/kittington/emote_nuzzle") end),
+            TimeEvent(12*FRAMES, function(inst) inst.SoundEmitter:PlaySound(SOUND_MURR) end),
         })
 
 SGCritterStates.AddWalkStates(states, nil, true)

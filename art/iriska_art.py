@@ -25,6 +25,7 @@ WORK = ROOT / "work"
 ORIG_PARTS = WORK / "kittington" / "parts"
 NEW_PARTS = WORK / "iriska" / "parts"
 PHOTOS = ROOT / "photos"
+SOUNDS = ROOT.parent / "sounds"
 PROMPT = ROOT / "prompt.txt"
 PART_NOTES = ROOT / "prompts"
 VARIANTS = WORK / "iriska" / "variants"
@@ -816,6 +817,24 @@ def cmd_icon(args):
     print(f"wrote {MOD_ANIM.parent / 'modicon.tex'} and modicon.xml (preview: {WORK / 'modicon.png'})")
 
 
+def cmd_sound(args):
+    """../sounds/*.mp3 -> WAV -> FMOD project -> ../mod/sound/iriska.fev + .fsb (needs ffmpeg and wine)."""
+    import subprocess
+
+    import sound
+
+    wav_dir = WORK / "sound"
+    wav_dir.mkdir(parents=True, exist_ok=True)
+    for mp3 in sorted(SOUNDS.glob("*.mp3")):
+        subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(mp3), "-ac", "1", "-ar", "44100", "-sample_fmt", "s16",
+                        str(wav_dir / f"{mp3.stem}.wav")], check=True)  # fmt: skip
+    fdp = wav_dir / f"{sound.PROJECT}.fdp"
+    for ev, stems in sound.build_project(ROOT / "sound_template.fdp", wav_dir, fdp).items():
+        print(f"  {ev}: {', '.join(stems)}")
+    sound.compile_project(fdp, MOD_ANIM.parent / "sound")
+    print(f"wrote {MOD_ANIM.parent / 'sound'}")
+
+
 def cmd_build(args):
     _, build, atlas = load_build(args)
     new_build, atlases, n = assemble(build, atlas)
@@ -881,6 +900,7 @@ def main():
     cf.add_argument("dst")
     cf.set_defaults(fn=cmd_copy_frame)
     sub.add_parser("preview", help="write work/preview.html").set_defaults(fn=cmd_preview)
+    sub.add_parser("sound", help="build ../mod/sound/iriska.fev + .fsb from ../sounds/*.mp3").set_defaults(fn=cmd_sound)
     sub.add_parser("icon", help="write ../mod/modicon.tex + modicon.xml from her front idle frame").set_defaults(
         fn=cmd_icon
     )

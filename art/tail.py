@@ -11,7 +11,7 @@ from skimage.morphology import skeletonize
 STEP = 0.5
 TANGENT_WINDOW = 41
 PATH_WINDOW = 15
-PIVOT_JOIN = 40
+FIXED_PART = 0.6  # share of the tail (from the base) whose bands stay at a fixed distance from the base
 
 
 def strip_profile(strip: Image.Image):
@@ -61,13 +61,11 @@ def centreline(mask: np.ndarray, pivot) -> np.ndarray:
     path = _skeleton_path(mask, pivot)
     if len(path) < 4:
         return path
-    if np.linalg.norm(path[0] - pivot) < PIVOT_JOIN:
-        path = np.vstack([pivot, path])
     k = min(PATH_WINDOW, len(path) // 2 * 2 - 1)
     pad = np.pad(path, ((k // 2, k // 2), (0, 0)), mode="edge")
     path = np.stack([np.convolve(pad[:, i], np.ones(k) / k, mode="valid") for i in (0, 1)], axis=1)
     edt = distance_transform_edt(mask)
-    for end in (-1,):
+    for end in (0, -1):
         p = path[end]
         t = p - path[end + 3 if end == 0 else end - 3]
         t /= np.linalg.norm(t) or 1
@@ -91,7 +89,11 @@ def skin(line: np.ndarray, strip, puff: float, ref_len: float):
         return None
     length = STEP * (len(line) - 1)
     sw = rgba.shape[1]
-    sx = np.linspace(0, sw - 1, len(line))
+    arc = STEP * np.arange(len(line))
+    s1 = FIXED_PART * min(length, ref_len)
+    u1 = (sw - 1) * s1 / ref_len
+    sx = np.where(arc <= s1, arc * (sw - 1) / ref_len, u1 + (arc - s1) * (sw - 1 - u1) / max(length - s1, 1e-6))
+    du = np.gradient(sx) / STEP
     hw = np.interp(sx, np.arange(sw), half) / sw * ref_len * puff
     k = min(TANGENT_WINDOW, len(line) // 2 * 2 - 1)
     padded = np.pad(line, ((k // 2, k // 2), (0, 0)), mode="edge")
@@ -109,8 +111,9 @@ def skin(line: np.ndarray, strip, puff: float, ref_len: float):
     d = (rel * norm[idx]).sum(axis=1)
     along = (rel * tang[idx]).sum(axis=1)
     h = hw[idx]
-    inside = (h > 0.5) & (np.abs(d) <= h)
-    col = sx[idx] + along * (sw - 1) / length
+    cap = (idx == 0) & (along < 0)
+    inside = (h > 0.5) & np.where(cap, np.hypot(along, d) <= h, np.abs(d) <= h)
+    col = np.where(cap, 0.0, sx[idx] + along * du[idx])
     row = np.interp(col, np.arange(sw), centre) + np.divide(d, h, out=np.zeros_like(d), where=h > 0) * np.interp(
         col, np.arange(sw), half
     )

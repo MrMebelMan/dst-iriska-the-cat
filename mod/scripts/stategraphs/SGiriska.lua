@@ -15,6 +15,20 @@ local EMOTE_DELAY = 15
 local EMOTE_DELAY_PLAYFUL = 10
 local PAW_EMOTE_CHANCE = 0.3
 
+local ZOOM_SEGMENTS_MIN, ZOOM_SEGMENTS_MAX = 5, 8
+local ZOOM_ZIG_CHANCE = 0.7
+local ZOOM_SPRINT_SPEED = 10
+local ZOOM_SPRINT_TIME_MIN, ZOOM_SPRINT_TIME_MAX = 0.6, 1.3
+local ZOOM_RUN_ANIM_RATE = 1.8
+local ZOOM_ZIG_SPEED = 3        -- sideways slide while interact_active hops back and forth along her facing
+local ZOOM_ZIG_ANIM_RATE = 1.25
+local ZOOM_LOOK_AHEAD = 1.2
+local ZOOM_MEOW_CHANCE = 0.85        -- per change of direction (new segment); she always meows when the run starts
+local ZOOM_MEOW_GAP = 1.5
+local ZOOM_LICK_CHANCE = 0.4
+local ZOOM_BLOCK_TAGS = {"wall", "structure", "blocker"}
+local ZOOM_BLOCK_CANT_TAGS = {"INLIMBO"}
+
 local actionhandlers =
 {
 }
@@ -73,6 +87,94 @@ local function PlayEmoteSequence(inst, name)
 	inst.AnimState:PlayAnimation(name.."_pre")
 	inst.AnimState:PushAnimation(name.."_loop", false)
 	inst.AnimState:PushAnimation(name.."_pst", false)
+end
+
+local LICK_STATE = "idle"
+for i, v in ipairs(emotes) do
+	if v.anim == "emote_lick" then
+		LICK_STATE = "emote_"..i
+	end
+end
+
+-- world direction of a Transform rotation (EntityScript:GetAngleToPoint: atan2(-dz, dx))
+local function Forward(rot)
+	local r = rot * DEGREES
+	return math.cos(r), -math.sin(r)
+end
+
+local function CanZoomTo(inst, dx, dz, dist)
+	local x, y, z = inst.Transform:GetWorldPosition()
+	local px, pz = x + dx * dist, z + dz * dist
+	return TheWorld.Map:IsPassableAtPoint(px, 0, pz, false, true)
+		and #TheSim:FindEntities(px, 0, pz, 0.8, nil, ZOOM_BLOCK_CANT_TAGS, ZOOM_BLOCK_TAGS) == 0
+end
+
+local function FacesSide(inst)
+	inst.AnimState:MakeFacingDirty()
+	local facing = inst.AnimState:GetCurrentFacing()
+	return facing == FACING_LEFT or facing == FACING_RIGHT
+end
+
+local function ZoomMeow(inst)
+	local t = GetTime()
+	if t - (inst.sg.mem.prevzoommeowtime or 0) > ZOOM_MEOW_GAP then
+		inst.sg.mem.prevzoommeowtime = t
+		inst.SoundEmitter:PlaySound(SOUND_MEOW)
+	end
+end
+
+local function NextZoomSegment(inst)
+	if math.random() < ZOOM_MEOW_CHANCE then
+		ZoomMeow(inst)
+	end
+	local left = inst.sg.mem.zoomleft or 0
+	inst.sg.mem.zoomleft = left - 1
+	if left <= 0 then
+		inst.sg:GoToState("zoomies_pst")
+		return
+	end
+
+	local rot = inst.Transform:GetRotation()
+	if math.random() < ZOOM_ZIG_CHANCE then
+		local dist = ZOOM_ZIG_SPEED * 85 * FRAMES / ZOOM_ZIG_ANIM_RATE
+		for k = 0, 3 do
+			inst.Transform:SetRotation(rot + 90 * k)
+			if FacesSide(inst) then
+				local r = (rot + 90 * k) * DEGREES
+				local sx, sz = math.sin(r), math.cos(r)
+				local sign = math.random() < 0.5 and 1 or -1
+				for _ = 1, 2 do
+					if CanZoomTo(inst, sign * sx, sign * sz, dist) then
+						inst.sg:GoToState("zoomies_zig", { sx = sign * sx, sz = sign * sz })
+						return
+					end
+					sign = -sign
+				end
+			end
+		end
+		inst.Transform:SetRotation(rot)
+	end
+
+	local time = GetRandomMinMax(ZOOM_SPRINT_TIME_MIN, ZOOM_SPRINT_TIME_MAX)
+	for _ = 1, 8 do
+		local newrot = rot + GetRandomMinMax(90, 270)
+		local dx, dz = Forward(newrot)
+		if CanZoomTo(inst, dx, dz, ZOOM_SPRINT_SPEED * time) then
+			inst.sg:GoToState("zoomies_sprint", { rot = newrot, time = time })
+			return
+		end
+	end
+	inst.sg:GoToState("zoomies_pst")
+end
+
+-- after leaving the zoomies states, by finishing or by interruption
+local function CheckZoomiesOver(inst)
+	inst:DoTaskInTime(0, function()
+		if inst._zooming and not inst.sg:HasStateTag("zoomies") then
+			inst._zooming = nil
+			inst:RestartBrain("zoomies")
+		end
+	end)
 end
 
 local function PlayIdle(inst)
@@ -263,6 +365,115 @@ SGCritterStates.AddNuzzle(states, actionhandlers,
         {
             TimeEvent(12*FRAMES, function(inst) inst.SoundEmitter:PlaySound(SOUND_MURR) end),
         })
+
+table.insert(states, State{
+	name = "zoomies",
+	tags = {"busy", "nosleep", "zoomies"},
+
+	onenter = function(inst)
+		inst._zooming = true
+		inst:StopBrain("zoomies")
+		if inst.components.locomotor ~= nil then
+			inst.components.locomotor:Stop()
+		end
+		inst.sg.mem.zoomleft = math.random(ZOOM_SEGMENTS_MIN, ZOOM_SEGMENTS_MAX)
+		ZoomMeow(inst)
+		NextZoomSegment(inst)
+	end,
+
+	onexit = CheckZoomiesOver,
+})
+
+table.insert(states, State{
+	name = "zoomies_sprint",
+	tags = {"busy", "nosleep", "zoomies"},
+
+	onenter = function(inst, data)
+		inst.Transform:SetRotation(data.rot)
+		inst.AnimState:PlayAnimation("walk_loop", true)
+		inst.AnimState:SetDeltaTimeMultiplier(ZOOM_RUN_ANIM_RATE)
+		inst.Physics:SetMotorVelOverride(ZOOM_SPRINT_SPEED, 0, 0)
+		inst.sg:SetTimeout(data.time)
+	end,
+
+	onupdate = function(inst)
+		local dx, dz = Forward(inst.Transform:GetRotation())
+		if not CanZoomTo(inst, dx, dz, ZOOM_LOOK_AHEAD) then
+			NextZoomSegment(inst)
+		end
+	end,
+
+	ontimeout = NextZoomSegment,
+
+	onexit = function(inst)
+		inst.Physics:ClearMotorVelOverride()
+		inst.Physics:Stop()
+		inst.AnimState:SetDeltaTimeMultiplier(1)
+		CheckZoomiesOver(inst)
+	end,
+})
+
+local ZOOM_POUNCE_FRAMES = { 9, 20, 28, 36, 48, 60 }
+local zigtimeline = {}
+for _, f in ipairs(ZOOM_POUNCE_FRAMES) do
+	table.insert(zigtimeline, TimeEvent(f * FRAMES / ZOOM_ZIG_ANIM_RATE, function(inst)
+		inst.SoundEmitter:PlaySound("dontstarve_DLC001/creatures/together/kittington/pounce")
+	end))
+end
+
+table.insert(states, State{
+	name = "zoomies_zig",
+	tags = {"busy", "nosleep", "zoomies"},
+
+	onenter = function(inst, data)
+		inst.sg.statemem.sx, inst.sg.statemem.sz = data.sx, data.sz
+		inst.AnimState:PlayAnimation("interact_active")
+		inst.AnimState:SetDeltaTimeMultiplier(ZOOM_ZIG_ANIM_RATE)
+	end,
+
+	onupdate = function(inst, dt)
+		local sx, sz = inst.sg.statemem.sx, inst.sg.statemem.sz
+		if dt ~= nil and dt > 0 and CanZoomTo(inst, sx, sz, 0.6) then
+			local x, y, z = inst.Transform:GetWorldPosition()
+			inst.Physics:Teleport(x + sx * ZOOM_ZIG_SPEED * dt, 0, z + sz * ZOOM_ZIG_SPEED * dt)
+		end
+	end,
+
+	timeline = zigtimeline,
+
+	events =
+	{
+		EventHandler("animover", function(inst)
+			if inst.AnimState:AnimDone() then
+				NextZoomSegment(inst)
+			end
+		end),
+	},
+
+	onexit = function(inst)
+		inst.AnimState:SetDeltaTimeMultiplier(1)
+		CheckZoomiesOver(inst)
+	end,
+})
+
+table.insert(states, State{
+	name = "zoomies_pst",
+	tags = {"busy"},
+
+	onenter = function(inst)
+		inst.AnimState:PlayAnimation("walk_pst")
+	end,
+
+	events =
+	{
+		EventHandler("animover", function(inst)
+			if inst.AnimState:AnimDone() then
+				-- like a real cat: act as if nothing happened
+				inst.sg:GoToState(math.random() < ZOOM_LICK_CHANCE and LICK_STATE or "idle")
+			end
+		end),
+	},
+})
 
 SGCritterStates.AddWalkStates(states, nil, true)
 CommonStates.AddSleepExStates(states,

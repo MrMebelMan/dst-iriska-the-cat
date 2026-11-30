@@ -27,6 +27,12 @@ local POOP_CHANCE = 0.1
 local POOP_DELAY_MIN, POOP_DELAY_MAX = 20, 60
 local POOP_RETRY = 10
 
+-- one zoomies run per evening (at a random moment after dusk starts), sometimes a second one at night
+local ZOOMIES_DUSK_DELAY_MIN, ZOOMIES_DUSK_DELAY_MAX = 5, 60
+local ZOOMIES_NIGHT_CHANCE = 0.35
+local ZOOMIES_NIGHT_DELAY_MIN, ZOOMIES_NIGHT_DELAY_MAX = 5, 45
+local ZOOMIES_RETRY = 3
+
 local prefabs =
 {
     "poop",
@@ -81,6 +87,9 @@ local function ShouldWakeUp(inst)
 end
 
 local function ShouldSleep(inst)
+    if inst._zooming then
+        return false
+    end
     local leader = GetLeader(inst)
     if IsNapping(inst) then
         return StandardSleepChecks(inst)
@@ -106,6 +115,37 @@ local function Poop(inst)
         poop:MakeIriskaSized()
     end
     inst.SoundEmitter:PlaySound("dontstarve/creatures/monkey/poopsplat")
+end
+
+local function TryZoomies(inst)
+    inst._zoomiestask = nil
+    if TheWorld.state.isday then
+        return
+    end
+    local retry = inst:IsInLimbo() or inst:GetCurrentPlatform() ~= nil or inst.sg:HasStateTag("busy")
+    if inst.components.sleeper:IsAsleep() then
+        inst.components.sleeper:WakeUp()
+        retry = true
+    end
+    if retry then
+        inst._zoomiestask = inst:DoTaskInTime(ZOOMIES_RETRY, TryZoomies)
+        return
+    end
+    inst.sg:GoToState("zoomies")
+end
+
+local function ScheduleZoomies(inst, delaymin, delaymax)
+    if inst._zoomiestask == nil then
+        inst._zoomiestask = inst:DoTaskInTime(GetRandomMinMax(delaymin, delaymax), TryZoomies)
+    end
+end
+
+local function OnPhase(inst, phase)
+    if phase == "dusk" then
+        ScheduleZoomies(inst, ZOOMIES_DUSK_DELAY_MIN, ZOOMIES_DUSK_DELAY_MAX)
+    elseif phase == "night" and math.random() < ZOOMIES_NIGHT_CHANCE then
+        ScheduleZoomies(inst, ZOOMIES_NIGHT_DELAY_MIN, ZOOMIES_NIGHT_DELAY_MAX)
+    end
 end
 
 local function oneat(inst, food, feeder)
@@ -276,6 +316,12 @@ local function fn()
     inst:DoTaskInTime(0, RememberHome)
     inst:DoPeriodicTask(NAP_CHECK_PERIOD, TryNap, math.random() * NAP_CHECK_PERIOD)
     inst:DoPeriodicTask(SETTLE_CHECK_PERIOD, TrackLeaderSettled)
+    inst:WatchWorldState("phase", OnPhase)
+    inst:DoTaskInTime(0, function()
+        if not TheWorld.state.isday then
+            ScheduleZoomies(inst, ZOOMIES_DUSK_DELAY_MIN, ZOOMIES_DUSK_DELAY_MAX)
+        end
+    end)
 
     return inst
 end

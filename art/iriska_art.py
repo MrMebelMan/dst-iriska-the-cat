@@ -28,6 +28,8 @@ PHOTOS = ROOT / "photos"
 PROMPT = ROOT / "prompt.txt"
 PART_NOTES = ROOT / "prompts"
 VARIANTS = WORK / "iriska" / "variants"
+EXTRA = WORK / "iriska" / "extra"
+EXTRA_SYMBOLS = {"leg_up": (135.0, 0.92)}  # new parts: drawn height in build px, anchor height (0 top, 1 bottom)
 MOD_ANIM = ROOT.parent / "mod" / "anim"
 
 SRC_BUILD = "kittington_build.zip"
@@ -39,6 +41,10 @@ RECOLOUR_WINDOW = 200
 LUT_SMOOTH = 12
 NEW_BUILD_NAME = "iriska_build"
 NEW_BANK = "iriska"
+HOBA_HIP = (44.0, -4.0)  # where the raised hind leg joins her, in the sitting front pose
+HOBA_DOWN_DEG, HOBA_UP_DEG = 90.0, 8.0  # leg unfolds from sideways to straight up
+HOBA_GROW = 0.45  # leg length at the start of the raise, relative to full
+HOBA_SIT, HOBA_RAISE, HOBA_HOLD = 8, 6, 54
 ANIM_NUDGE = {"emote_lick": {"catcoon_tail_flick": (8.0, -15.0)}}  # tail base hung below her sitting body
 EAR_FOLLOW_HEAD = {"sleep_pre", "sleep_loop", "sleep_pst"}  # Iriska keeps her ears upright when she sleeps
 DEFAULT_GAME = Path.home() / ".local/share/Steam/steamapps/common/Don't Starve Together"
@@ -224,10 +230,12 @@ def premultiplied(img: Image.Image) -> Image.Image:
     return Image.frombytes("RGBA", img.size, img.convert("RGBa").tobytes())
 
 
-def pack_free(build, override: dict | None = None):
-    """Shelf-pack every free-shape part (own `local_rect`) into a separate atlas-1 at its drawn size."""
-    imgs = {rel: Image.open(part_file(rel, override)).convert("RGBA") for _, _, rel in frames(build)
-            if local_rect(rel, override) is not None}  # fmt: skip
+def pack_free(build, override: dict | None = None, extras: dict | None = None):
+    """Shelf-pack every free-shape part (own `local_rect`) and every extra part into a separate atlas-1."""
+    imgs = dict(extras or {})
+    for _, _, rel in frames(build):
+        if local_rect(rel, override) is not None:
+            imgs[rel] = Image.open(part_file(rel, override)).convert("RGBA")
     place, x, y, row = {}, 0, 0, 0
     for rel, img in sorted(imgs.items(), key=lambda kv: -kv[1].height):
         if x + img.width + PACK_PAD > ATLAS1_WIDTH:
@@ -244,8 +252,21 @@ def pack_free(build, override: dict | None = None):
 def assemble(build, atlas: Image.Image, override: dict | None = None):
     """Iriska build plus its atlases: Kittington's atlas with fitted parts, and atlas-1 with free-shape parts."""
     atlas0, n = assemble_atlas(build, atlas, override)
-    place, atlas1 = pack_free(build, override)
-    return reshape(build, place, atlas1.size, override), [atlas0, atlas1], n + len(place)
+    extras = {Path("extra") / name: Image.open(EXTRA / f"{name}.png").convert("RGBA")
+              for name in EXTRA_SYMBOLS if (EXTRA / f"{name}.png").exists()}  # fmt: skip
+    place, atlas1 = pack_free(build, override, extras)
+    out = reshape(build, {k: v for k, v in place.items() if k not in extras}, atlas1.size, override)
+    out.atlases = ["atlas-0.tex", "atlas-1.tex"]
+    for rel, img in extras.items():
+        height, anchor_y = EXTRA_SYMBOLS[rel.name]
+        k = height / img.height
+        rect = (-img.width * k / 2, -img.height * k * anchor_y, img.width * k / 2, img.height * k * (1 - anchor_y))
+        f = klei.BuildFrame(0, 1, (0.0, 0.0, 0.0, 0.0), 0, 6, [klei.Vertex(0, 0, 0, 0, 0, 1)])
+        requad(f, rect, place[rel], atlas1.size)
+        h = klei.strhash(rel.name)
+        out.symbols[h] = [f]
+        out.names[h] = rel.name
+    return out, [atlas0, atlas1], n + len(place)
 
 
 def render(build, atlas, elements, cache, size=420) -> Image.Image:
@@ -349,6 +370,22 @@ def cmd_tail_strip(args):
     TAIL_STRIP.parent.mkdir(parents=True, exist_ok=True)
     out.save(TAIL_STRIP)
     print(f"wrote {TAIL_STRIP}")
+
+
+def cmd_extra(args):
+    """Draw a part Kittington doesn't have (prompts/extra/<name>.txt) -> work/iriska/extra/<name>.png."""
+    _, build, atlas = load_build(args)
+    ref = cut_part(atlas, build.symbols[klei.strhash("leg")][0])
+    canvas, _ = to_canvas(ref, 0.5)
+    refs = photos()
+    print(f"1 API call, model {args.model}, quality {args.quality}, {len(refs)} photos")
+    if args.dry_run:
+        return
+    prompt = (PART_NOTES / "extra" / f"{args.name}.txt").read_text().format(nphotos=len(refs))
+    out = api_edit(args, canvas, photo_payload(refs), prompt, (CANVAS, CANVAS))
+    EXTRA.mkdir(parents=True, exist_ok=True)
+    out.crop(opaque_box(out)).save(EXTRA / f"{args.name}.png")
+    print(f"wrote {EXTRA / args.name}.png")
 
 
 def cmd_tail(args):
@@ -621,7 +658,40 @@ def iriska_anims(args, anim_zip: str) -> klei.AnimFile:
                     e.matrix = (*m[:4], hx + (m[4] - hx) * k, hy + (m[5] - hy) * k)
                 if e.symbol == ear and a.name in EAR_FOLLOW_HEAD:
                     e.matrix = rotate_matrix(e.matrix, up - math.atan2(e.matrix[3], e.matrix[2]))
+    if any(a.name == "emote_lick" for a in af.anims):
+        af.anims.append(hoba(af, bank))
+        af.names[klei.strhash("emote_hoba")] = "emote_hoba"
+        af.names[klei.strhash("leg_up")] = "leg_up"
     return af
+
+
+def hoba(af: klei.AnimFile, bank: int) -> klei.Anim:
+    """emote_hoba: sitting front pose (emote_lick frame 0) with one hind leg swung straight up, held, lowered."""
+    base = next(a for a in af.anims if a.name == "emote_lick").frames[0]
+    leg, foot = klei.strhash("leg"), klei.strhash("foot")
+    legs = [e for e in base if e.symbol == leg]
+    feet = [e for e in base if e.symbol == foot]
+    hind_leg = min(legs, key=lambda e: (e.matrix[5], -e.matrix[4]))
+    hind_foot = min(feet, key=lambda e: (e.matrix[5], -e.matrix[4]))
+    rest = [e for e in base if e is not hind_leg and e is not hind_foot]
+    hx, hy = HOBA_HIP
+    down, up = math.radians(HOBA_DOWN_DEG), math.radians(HOBA_UP_DEG)
+    ease = [(i + 1) / HOBA_RAISE for i in range(HOBA_RAISE)]
+    raised = [1 - (1 - t) ** 2 for t in ease]
+    steps = raised + [1.0] * HOBA_HOLD + raised[::-1]
+    sit = klei.AnimFrame(bbox=base.bbox)
+    sit.extend(base)
+    frames = [sit] * HOBA_SIT
+    for t in steps:
+        ang = down + (up - down) * t
+        k = HOBA_GROW + (1 - HOBA_GROW) * t
+        cs, sn = math.cos(ang) * k, math.sin(ang) * k
+        el = klei.Element(klei.strhash("leg_up"), 0, hind_leg.layer, (cs, sn, -sn, cs, hx, hy), hind_leg.z)
+        fr = klei.AnimFrame(bbox=base.bbox)
+        fr.extend([el, *rest])
+        frames.append(fr)
+    frames += [sit] * HOBA_SIT
+    return klei.Anim("emote_hoba", 255, bank, 30.0, frames)
 
 
 def rotate_matrix(m, angle: float):
@@ -765,6 +835,12 @@ def main():
     ts.add_argument("--quality", default="high", choices=["low", "medium", "high", "xhigh", "max"])
     ts.add_argument("--dry-run", action="store_true")
     ts.set_defaults(fn=cmd_tail_strip)
+    ex = sub.add_parser("extra", help="draw a new part Kittington doesn't have (1 API call)")
+    ex.add_argument("name")
+    ex.add_argument("--model", default="gpt-image-2.6-sunburst")
+    ex.add_argument("--quality", default="high", choices=["low", "medium", "high", "xhigh", "max"])
+    ex.add_argument("--dry-run", action="store_true")
+    ex.set_defaults(fn=cmd_extra)
     tl = sub.add_parser("tail", help="bend the tail strip along every Kittington tail frame (no API)")
     tl.add_argument("--puff", type=float, default=1.0, help="tail thickness relative to the strip's proportions")
     tl.set_defaults(fn=cmd_tail)

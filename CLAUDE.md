@@ -40,6 +40,7 @@ uv run python iriska_art.py copy-frame nose-7 nose-0   # neutral "w" mouth inste
 uv run python iriska_art.py generate --symbols eye --frames 0,4 --variant lidded   # variant set from prompts/variants/lidded.txt -> work/iriska/variants/lidded/
 uv run python iriska_art.py variants                # work/variants.html: idle front/side for current + each variant
 uv run python iriska_art.py use-variant lidded      # copy a variant's parts into work/iriska/parts
+uv run python iriska_art.py extra leg_up               # 1 API call: a part Kittington doesn't have (prompts/extra/leg_up.txt) -> work/iriska/extra/leg_up.png, added as symbol leg_up on atlas-1
 uv run python iriska_art.py blank --symbols mask        # part not drawn at all (Kittington's catcoon bandit mask; Iriska has none)
 uv run python iriska_art.py preview                 # work/preview.html: every animation of the iriska bank as an auto-cropped WebP (X_pre/X_loop/X_pst joined into one clip) + every part
 uv run python iriska_art.py build                   # ../mod/anim/iriska_build.zip (atlas-0 + atlas-1) and iriska_{basic,emotes,traits}.zip
@@ -54,6 +55,7 @@ uv run python iriska_art.py build                   # ../mod/anim/iriska_build.z
 - Re-quadded parts (anything saved with `local_rect`: tail, round head, `copy-frame` swaps) are packed into a separate `atlas-1.tex` (vertex `w` = atlas index), because Kittington's atlas packs parts by their outlines and the bounding rectangles of neighbours overlap.
 - Free-shape parts (`FREE_SHAPE`, the round `head`): the API gets the part with extra room around it (`FREE_FILL`); the whole drawing is kept at the part's scale and saved with a `local_rect`, so it is re-quadded like the tail instead of being fitted to Kittington's outline.
 - `api_edit` prints tokens and approximate cost per call (about $0.09 for a 1024px high-quality part with 4 photos).
+- `emote_hoba` (new anim in `iriska_emotes`): sitting front pose from `emote_lick` frame 0; the hind leg is replaced by the `leg_up` extra symbol, which unfolds from the hip to straight up, holds about 2 s, folds back (`HOBA_*` settings). The mod still has to add it to her random emotes.
 - Tail: `tail.py` skeletonises each Kittington tail frame (scikit-image), orders the centreline from the anchor, and samples the strip by arc length and signed distance, so all 73 frames show the same tail.
 
 ## Testing in game

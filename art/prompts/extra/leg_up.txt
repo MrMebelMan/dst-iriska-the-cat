@@ -1,0 +1,8 @@
+Image 1 is a body-part sprite from the game Don't Starve Together, shown only as a style reference: thick scratchy black ink outline, flat colour fills, rough hatching.
+The other {nphotos} images are photos of a real cat named Iriska.
+
+Draw one fluffy hind leg of Iriska raised straight up, as when a cat sits and lifts a hind leg to groom ("cello pose"):
+- vertical, centred: the round furry thigh at the bottom (cut off cleanly where it joins the body), the leg going straight up, the paw with toe beans at the top, pointing up
+- her tabby/tortoiseshell fur colours and stripes from the photos, cream-coloured paw underside
+- Don't Starve style: thick scratchy black outline, fur tufts along the edges
+- transparent background, nothing else

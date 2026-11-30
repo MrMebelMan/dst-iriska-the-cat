@@ -37,6 +37,7 @@ DEFAULT_GAME = Path.home() / ".local/share/Steam/steamapps/common/Don't Starve T
 CANVAS = 1024
 FILL = 0.8
 FIT_ALPHA = 32
+NO_FIT = {"mask"}  # drawn with a different footprint than Kittington's, so not stretched
 PHOTO_EXT = {".png", ".jpg", ".jpeg", ".webp"}
 MAX_API_IMAGES = 16
 
@@ -107,12 +108,15 @@ def assemble_atlas(build, atlas: Image.Image) -> tuple[Image.Image, int]:
     out = atlas.copy()
     aw, ah = atlas.size
     n = 0
-    for _, f, rel in frames(build):
+    for sym, f, rel in frames(build):
         src = NEW_PARTS / rel
         if not src.exists():
             continue
         x0, y0, x1, y1 = f.atlas_rect(aw, ah)
-        img = fit_to(Image.open(src).convert("RGBA"), cut_part(atlas, f)).transpose(Image.Transpose.FLIP_TOP_BOTTOM)
+        img = Image.open(src).convert("RGBA")
+        if sym not in NO_FIT:
+            img = fit_to(img, cut_part(atlas, f))
+        img = img.transpose(Image.Transpose.FLIP_TOP_BOTTOM)
         img = img.resize((x1 - x0, y1 - y0), Image.Resampling.LANCZOS)
         premult = Image.frombytes("RGBA", img.size, img.convert("RGBa").tobytes())
         out.paste(premult, (x0, y0), clip_mask(f, aw, ah))

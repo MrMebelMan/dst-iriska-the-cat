@@ -1,0 +1,5 @@
+- In Kittington this part is a black raccoon-like mask band across the eyes and snout. Iriska has no mask: do NOT draw a fur patch or a solid band.
+- Instead draw only these on a fully transparent background, inside the same canvas area:
+  - at the snout end, a small light cream muzzle with a few fine dark tabby lines (see her chin and muzzle in the photos)
+  - three long, thin white whiskers on the visible side, starting at the muzzle and fanning outwards, drawn as fine slightly wavy ink strokes with a thin dark edge so they read on light backgrounds
+- Everything else stays transparent.

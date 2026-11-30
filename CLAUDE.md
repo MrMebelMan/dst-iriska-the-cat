@@ -39,7 +39,7 @@ uv run python iriska_art.py build                   # ../mod/anim/iriska_build.z
 - Use `generate` for parts with few frames and `recolour` for parts with many animation frames (tail: 73): separate API calls per frame put patches in different places and flicker; `recolour` maps Kittington luminance to Iriska colours by quantile matching against the `--source` symbol's generated frames, so every frame gets the same mapping.
 - Default model `gpt-image-2.6-sunburst` (`--model`, `--quality low|medium|high|xhigh|max`). Images API `edits`: up to 16 input images, `background=transparent`.
 - Format facts: KTEX header bitfield is platform(4) compression(5, DXT5=2) type(4) mips(5) flags(2) fill(12), then per mip `u16 w, u16 h, u16 pitch, u32 size`. Atlas pixels are premultiplied alpha, and rows are bottom-up (parts are flipped to upright). Each build frame's triangles clip what the game draws, so art outside the original silhouette is cut off; the preview shows exactly that.
-- `preview` and `build` stretch each generated part so its opaque area matches the original part's (the API tends to draw smaller); files in `work/iriska/parts/` stay as generated.
+- `preview` and `build` stretch each generated part so its opaque area matches the original part's (the API tends to draw smaller); files in `work/iriska/parts/` stay as generated. Parts in `NO_FIT` (`mask`, redrawn as muzzle + whiskers instead of Kittington's bandit mask) are not stretched.
 - `build` keeps Kittington's `build.bin` geometry and only renames the build and replaces atlas pixels.
 
 ## Testing in game

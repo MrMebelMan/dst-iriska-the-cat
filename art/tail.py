@@ -6,12 +6,13 @@ import numpy as np
 from PIL import Image
 from scipy.ndimage import distance_transform_edt, map_coordinates
 from scipy.spatial import cKDTree
-from skimage.morphology import skeletonize
+from skimage.morphology import binary_closing, disk, skeletonize
 
 STEP = 0.5
 TANGENT_WINDOW = 41
 PATH_WINDOW = 31
 STILL_WINDOW = 7
+GAP_RADIUS = 5
 BASE_FADE = 0.15  # share of the tail at the base that fades in, so it blends into the body
 CURL_TURN = np.deg2rad(230)
 FRAME_RADIUS = 3
@@ -121,6 +122,20 @@ def smooth_frames(lines: list[np.ndarray]) -> list[np.ndarray]:
     return [sum(w * lines[(i + o) % n] for o, w in zip(offsets, weights, strict=True)) for i in range(n)]
 
 
+def close_gaps(rgba: np.ndarray) -> np.ndarray:
+    """Fill notches narrower than GAP_RADIUS (inner side of tight curls) with the nearest fur colour."""
+    solid = rgba[..., 3] > 128
+    closed = binary_closing(solid, disk(GAP_RADIUS))
+    holes = closed & ~solid
+    if not holes.any():
+        return rgba
+    _, (iy, ix) = distance_transform_edt(~solid, return_indices=True)
+    out = rgba.copy()
+    out[holes, :3] = rgba[iy[holes], ix[holes], :3]
+    out[holes, 3] = 255
+    return out
+
+
 def skin(line: np.ndarray, strip, puff: float, ref_len: float):
     """Tail drawn along `line` plus its (x0, y0) offset; width from `ref_len`, so equal in every frame."""
     rgba, centre, half = strip
@@ -150,7 +165,7 @@ def skin(line: np.ndarray, strip, puff: float, ref_len: float):
     d = (rel * norm[idx]).sum(axis=1)
     along = (rel * tang[idx]).sum(axis=1)
     h = hw[idx]
-    cap = (idx == 0) & (along < 0)
+    cap = ((idx == 0) & (along < 0)) | ((idx == len(line) - 1) & (along > 0))
     inside = (h > 0.5) & np.where(cap, np.hypot(along, d) <= h, np.abs(d) <= h)
     col = sx[idx] + np.where(cap, -along, along) * du[idx]
     row = np.interp(col, np.arange(sw), centre) + np.divide(d, h, out=np.zeros_like(d), where=h > 0) * np.interp(
@@ -162,7 +177,7 @@ def skin(line: np.ndarray, strip, puff: float, ref_len: float):
     out[~inside, 3] = 0
     fade = np.clip(col / (BASE_FADE * (sw - 1)), 0, 1)
     out[:, 3] *= fade * fade * (3 - 2 * fade)
-    img = Image.fromarray(out.reshape(y1 - y0, x1 - x0, 4).clip(0, 255).astype(np.uint8), "RGBA")
+    img = Image.fromarray(close_gaps(out.reshape(y1 - y0, x1 - x0, 4)).clip(0, 255).astype(np.uint8), "RGBA")
     box = img.getchannel("A").getbbox()
     if not box:
         return None

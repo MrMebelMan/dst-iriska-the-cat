@@ -39,6 +39,7 @@ RECOLOUR_WINDOW = 200
 LUT_SMOOTH = 12
 NEW_BUILD_NAME = "iriska_build"
 NEW_BANK = "iriska"
+ANIM_NUDGE = {"emote_lick": {"catcoon_tail_flick": (8.0, -15.0)}}  # tail base hung below her sitting body
 EAR_FOLLOW_HEAD = {"sleep_pre", "sleep_loop", "sleep_pst"}  # Iriska keeps her ears upright when she sleeps
 DEFAULT_GAME = Path.home() / ".local/share/Steam/steamapps/common/Don't Starve Together"
 CANVAS = 1024
@@ -603,7 +604,12 @@ def iriska_anims(args, anim_zip: str) -> klei.AnimFile:
     k = SYMBOL_SCALE["head"]
     for a in af.anims:
         a.bank = bank
+        nudge = {klei.strhash(sym): d for sym, d in ANIM_NUDGE.get(a.name, {}).items()}
         for fr in a.frames:
+            for e in fr:
+                if e.symbol in nudge:
+                    dx, dy = nudge[e.symbol]
+                    e.matrix = (*e.matrix[:4], e.matrix[4] + dx, e.matrix[5] + dy)
             h = next((e for e in fr if e.symbol == head), None)
             if h is None:
                 continue

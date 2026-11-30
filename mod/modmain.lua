@@ -15,7 +15,30 @@ Assets = {
 }
 
 STRINGS.NAMES.IRISKA = "Iriska"
-STRINGS.CHARACTERS.GENERIC.DESCRIBE.IRISKA = "A very chubby, very fluffy cat. She looks unimpressed."
+local DESCRIBE = {
+    GENERIC = "A very chubby, very fluffy cat. She looks unimpressed.",
+    WILLOW = "She'd look great by the fire. Next to it. Not in it.",
+    WOLFGANG = "Tiny round cat! Is strong like Wolfgang?",
+    WENDY = "She stares into nothing. I understand her completely.",
+    WX78 = "A FURRY HEATING UNIT WITH AN ATTITUDE MODULE.",
+    WICKERBOTTOM = "Felis catus, rather well-fed. Do not encourage her.",
+    WOODIE = "Ha! Little fuzzball's got more fur than Lucy has bark.",
+    WAXWELL = "She regards me with the contempt I usually reserve for others.",
+    WATHGRITHR = "A noble beast of the hearth! Fierce of glare, round of belly.",
+    WEBBER = "Can we keep her? We promise we'll share our snacks!",
+    WINONA = "Built like a boiler, and twice as warm.",
+    WORTOX = "Hyuyu, a fellow mischief-maker! She knows a prank or two.",
+    WORMWOOD = "Soft friend. Very round. Sits on Wormwood's leaves.",
+    WARLY = "Non, mademoiselle, the fish sticks are not for you. ...Fine, one.",
+    WURT = "Fuzzy and round, florp! Not scaly, but okay.",
+    WALTER = "Woby, be nice! She was here first.",
+    WANDA = "She's been napping in the same spot for ages. Lucky her.",
+}
+for character, line in pairs(DESCRIBE) do
+    if STRINGS.CHARACTERS[character] ~= nil then
+        STRINGS.CHARACTERS[character].DESCRIBE.IRISKA = line
+    end
+end
 
 AddPrefabPostInit("forest", function(inst)
     if GLOBAL.TheWorld.ismastersim then

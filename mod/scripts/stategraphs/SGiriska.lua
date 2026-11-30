@@ -14,6 +14,11 @@ local EMOTE_CHANCE_PLAYFUL = 0.35
 local EMOTE_DELAY = 15
 local EMOTE_DELAY_PLAYFUL = 10
 local PAW_EMOTE_CHANCE = 0.3
+local NUDGE_DELAY = 12 * FRAMES
+local NUDGE_REACH = 2.5
+local NUDGE_SPEED_MIN, NUDGE_SPEED_MAX = 1.5, 3
+local NUDGE_LIFT = 3
+local HISS_DELAY = 35 * FRAMES  -- emote_combat_pre is 16 frames, the loop hisses at its frame 19
 
 local ZOOM_SEGMENTS_MIN, ZOOM_SEGMENTS_MAX = 5, 8
 local ZOOM_ZIG_CHANCE = 0.7
@@ -323,13 +328,40 @@ table.insert(states, State{
 		end
 		if item ~= nil and item:IsValid() then
 			inst:ForceFacePoint(item:GetPosition())
+			inst.sg.statemem.item = item
 		end
-		if FacesDiagonal(inst) and math.random() < 0.5 then
-			PlayEmoteSequence(inst, "emote_paw")
+		local choices = { "interact_active", "interact_passive", "emote_nuzzle", "emote_combat2" }
+		if FacesDiagonal(inst) then
+			table.insert(choices, "emote_paw")
+		end
+		local anim = choices[math.random(#choices)]
+		if anim == "emote_combat2" or anim == "emote_paw" then
+			PlayEmoteSequence(inst, anim)
 		else
-			inst.AnimState:PlayAnimation(math.random() < 0.5 and "interact_active" or "interact_passive")
+			inst.AnimState:PlayAnimation(anim)
 		end
 	end,
+
+	timeline =
+	{
+		-- knock the item a little way off, like Launch() but low and short
+		TimeEvent(NUDGE_DELAY, function(inst)
+			local item = inst.sg.statemem.item
+			if item == nil or not item:IsValid() or item:IsInLimbo() or item.Physics == nil
+				or not item.Physics:IsActive() or not inst:IsNear(item, NUDGE_REACH) then
+				return
+			end
+			local x, y, z = item.Transform:GetWorldPosition()
+			local x1, y1, z1 = inst.Transform:GetWorldPosition()
+			local angle = math.atan2(z - z1, x - x1) + (math.random() * 40 - 20) * DEGREES
+			local speed = GetRandomMinMax(NUDGE_SPEED_MIN, NUDGE_SPEED_MAX)
+			item.Physics:Teleport(x, .1, z)
+			item.Physics:SetVel(math.cos(angle) * speed, NUDGE_LIFT, math.sin(angle) * speed)
+			if item.components.inventoryitem ~= nil then
+				item.components.inventoryitem:SetLanded(false, true)
+			end
+		end),
+	},
 
 	events =
 	{
@@ -371,6 +403,32 @@ SGCritterStates.AddNuzzle(states, actionhandlers,
         {
             TimeEvent(12*FRAMES, function(inst) inst.SoundEmitter:PlaySound(SOUND_MURR) end),
         })
+
+table.insert(states, State{
+	name = "hiss",
+	tags = {"busy"},
+
+	onenter = function(inst)
+		if inst.components.locomotor ~= nil then
+			inst.components.locomotor:StopMoving()
+		end
+		PlayEmoteSequence(inst, "emote_combat")
+	end,
+
+	timeline =
+	{
+		TimeEvent(HISS_DELAY, function(inst) inst.SoundEmitter:PlaySound(SOUND_HISS) end),
+	},
+
+	events =
+	{
+		EventHandler("animqueueover", function(inst)
+			if inst.AnimState:AnimDone() then
+				inst.sg:GoToState("idle")
+			end
+		end),
+	},
+})
 
 table.insert(states, State{
 	name = "zoomies",

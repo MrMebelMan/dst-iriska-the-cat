@@ -33,6 +33,30 @@ local ZOOMIES_NIGHT_CHANCE = 0.35
 local ZOOMIES_NIGHT_DELAY_MIN, ZOOMIES_NIGHT_DELAY_MAX = 5, 45
 local ZOOMIES_RETRY = 3
 
+-- begging: a player opens a fridge or cook pot near her
+local BEG_RANGE = 15
+local BEG_CHANCE = 0.25
+local BEG_TIME = 9
+local BEG_COOLDOWN = 240
+
+-- rain: she wants shelter (a tree or anything tagged "shelter", as the game checks for players)
+local SHELTER_RADIUS = 2
+local SHELTER_MUST_TAGS = {"shelter"}
+local SHELTER_CANT_TAGS = {"FX", "NOCLICK", "DECOR", "INLIMBO", "stump", "burnt"}
+local RAIN_COMPLAIN_PERIOD = 20
+local RAIN_COMPLAIN_CHANCE = 0.3
+local RAIN_ZOOMIES_RETRY = 30
+
+-- hot days: she naps in the shade, more often, and skips zoomies
+local HOT_TEMP = 55
+local HOT_NAP_CHANCE = 0.7
+local HOT_NAP_COOLDOWN = 90
+
+-- lightning: she bolts away from a strike, then hisses at it
+local FRIGHT_RANGE = 20
+local FRIGHT_RUN_DIST = 10
+local FRIGHT_TIME = 2.5
+
 local prefabs =
 {
     "poop",
@@ -117,9 +141,31 @@ local function Poop(inst)
     inst.SoundEmitter:PlaySound("dontstarve/creatures/monkey/poopsplat")
 end
 
+local function IsSheltered(inst)
+    local x, y, z = inst.Transform:GetWorldPosition()
+    return TheSim:CountEntities(x, y, z, SHELTER_RADIUS, SHELTER_MUST_TAGS, SHELTER_CANT_TAGS) > 0
+end
+
+local function IsWet(inst)
+    return TheWorld.state.israining and not IsSheltered(inst)
+end
+
+local function IsHot()
+    return TheWorld.state.isday and TheWorld.state.temperature >= HOT_TEMP
+end
+
+-- the brain looks for a tree to sit under when this is true
+local function NeedsCover(inst)
+    return (TheWorld.state.israining or IsHot()) and not IsSheltered(inst)
+end
+
 local function TryZoomies(inst)
     inst._zoomiestask = nil
     if TheWorld.state.isday then
+        return
+    end
+    if TheWorld.state.israining or TheWorld.state.temperature >= HOT_TEMP then
+        inst._zoomiestask = inst:DoTaskInTime(RAIN_ZOOMIES_RETRY, TryZoomies)
         return
     end
     local retry = inst:IsInLimbo() or inst:GetCurrentPlatform() ~= nil or inst.sg:HasStateTag("busy")
@@ -208,16 +254,70 @@ end
 
 -- daytime nap when nobody needs her: no leader, or a settled leader standing next to her
 local function TryNap(inst)
+    local hot = IsHot()
+    local cooldown = hot and HOT_NAP_COOLDOWN or NAP_COOLDOWN
     if TheWorld.state.isnight or inst.components.sleeper:IsAsleep() or inst.sg:HasStateTag("busy")
-        or GetTime() - (inst._lastnap or -NAP_COOLDOWN) < NAP_COOLDOWN or math.random() > NAP_CHANCE then
+        or GetTime() - (inst._lastnap or -cooldown) < cooldown or math.random() > (hot and HOT_NAP_CHANCE or NAP_CHANCE) then
         return
     end
     local leader = GetLeader(inst)
+    if IsWet(inst) or (hot and not IsSheltered(inst)) then
+        return
+    end
     if leader ~= nil and not (inst.components.follower:IsNearLeader(NAP_NEAR_LEADER) and LeaderIsIdle(leader) and IsLeaderSettled(inst)) then
         return
     end
     inst._lastnap = GetTime()
     inst._napuntil = GetTime() + GetRandomMinMax(NAP_MIN, NAP_MAX)
+end
+
+local function OnLightning(inst, pos)
+    if pos == nil or inst:IsInLimbo() or inst:GetDistanceSqToPoint(pos:Get()) > FRIGHT_RANGE * FRIGHT_RANGE then
+        return
+    end
+    local x, y, z = inst.Transform:GetWorldPosition()
+    local dx, dz = x - pos.x, z - pos.z
+    local len = math.sqrt(dx * dx + dz * dz)
+    if len < 0.1 then
+        local a = math.random() * 2 * PI
+        dx, dz, len = math.cos(a), math.sin(a), 1
+    end
+    inst._frightpos = Vector3(x + dx / len * FRIGHT_RUN_DIST, 0, z + dz / len * FRIGHT_RUN_DIST)
+    inst._frightuntil = GetTime() + FRIGHT_TIME
+    if inst.components.sleeper:IsAsleep() then
+        inst.components.sleeper:WakeUp()
+    end
+    inst:DoTaskInTime(FRIGHT_TIME + 0.1, function()
+        if not inst.components.sleeper:IsAsleep() and not inst.sg:HasStateTag("busy") then
+            inst:ForceFacePoint(pos:Get())
+            inst.sg:GoToState("hiss")
+        end
+    end)
+end
+
+local function RainComplain(inst)
+    if IsWet(inst) and math.random() < RAIN_COMPLAIN_CHANCE
+        and not inst.components.sleeper:IsAsleep() and not inst.sg:HasStateTag("busy") then
+        inst.sg:GoToState("hungry")
+    end
+end
+
+local function OnOpenContainer(inst, player, data)
+    local container = data ~= nil and data.container or nil
+    if container == nil or not (container:HasTag("fridge") or container:HasTag("stewer"))
+        or not inst:IsNear(player, BEG_RANGE) or GetTime() < (inst._nextbegtime or 0) or math.random() > BEG_CHANCE then
+        return
+    end
+    inst._nextbegtime = GetTime() + BEG_COOLDOWN
+    inst._begtarget = player
+    inst._beguntil = GetTime() + BEG_TIME
+    if inst.components.sleeper:IsAsleep() then
+        inst.components.sleeper:WakeUp()
+    end
+end
+
+local function WatchPlayer(inst, player)
+    inst:ListenForEvent("opencontainer", function(player, data) OnOpenContainer(inst, player, data) end, player)
 end
 
 local function RememberHome(inst)
@@ -254,6 +354,7 @@ local function fn()
     inst:AddTag("iriska")
     -- any player may feed her, not only her leader
     inst:AddTag("fedbyall")
+    inst:AddTag("scarytoprey") -- rabbits, birds and butterflies run from her, as from players
 
     inst:AddComponent("spawnfader")
 
@@ -310,6 +411,9 @@ local function fn()
     inst:AddComponent("crittertraits")
     inst:AddComponent("timer")
 
+    inst:AddComponent("sanityaura")
+    inst.components.sanityaura.aura = TUNING.SANITYAURA_SMALL_TINY
+
     inst:SetBrain(brain)
     inst:SetStateGraph("SGiriska")
 
@@ -317,6 +421,14 @@ local function fn()
     inst:DoPeriodicTask(NAP_CHECK_PERIOD, TryNap, math.random() * NAP_CHECK_PERIOD)
     inst:DoPeriodicTask(SETTLE_CHECK_PERIOD, TrackLeaderSettled)
     inst:WatchWorldState("phase", OnPhase)
+    inst:DoPeriodicTask(RAIN_COMPLAIN_PERIOD, RainComplain, math.random() * RAIN_COMPLAIN_PERIOD)
+    for _, player in ipairs(AllPlayers) do
+        WatchPlayer(inst, player)
+    end
+    inst:ListenForEvent("ms_playerjoined", function(world, player) WatchPlayer(inst, player) end, TheWorld)
+    inst.IsSheltered = IsSheltered
+    inst.NeedsCover = NeedsCover
+    inst:ListenForEvent("ms_sendlightningstrike", function(world, pos) OnLightning(inst, pos) end, TheWorld)
     inst:DoTaskInTime(0, function()
         if not TheWorld.state.isday then
             ScheduleZoomies(inst, ZOOMIES_DUSK_DELAY_MIN, ZOOMIES_DUSK_DELAY_MAX)

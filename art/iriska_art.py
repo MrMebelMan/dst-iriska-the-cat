@@ -49,6 +49,7 @@ HOBA_GROW = 0.45  # leg length at the start of the raise, relative to full
 HOBA_SIT, HOBA_RAISE, HOBA_HOLD = 8, 6, 54
 ANIM_NUDGE = {"emote_lick": {"catcoon_tail_flick": (8.0, -15.0)}}  # tail base hung below her sitting body
 EAR_FOLLOW_HEAD = {"sleep_pre", "sleep_loop", "sleep_pst"}  # Iriska keeps her ears upright when she sleeps
+SLEEP_EAR_RAISE = 14.0  # anim units along the head's up axis, so the round head doesn't hide them
 DEFAULT_GAME = Path.home() / ".local/share/Steam/steamapps/common/Don't Starve Together"
 CANVAS = 1024
 FILL = 0.8
@@ -668,6 +669,10 @@ def iriska_anims(args, anim_zip: str) -> klei.AnimFile:
                     e.matrix = (*m[:4], hx + (m[4] - hx) * k, hy + (m[5] - hy) * k)
                 if e.symbol == ear and a.name in EAR_FOLLOW_HEAD:
                     e.matrix = rotate_matrix(e.matrix, up - math.atan2(e.matrix[3], e.matrix[2]))
+                    ux, uy = h.matrix[2], h.matrix[3]
+                    n = math.hypot(ux, uy) or 1.0
+                    m = e.matrix
+                    e.matrix = (*m[:4], m[4] - ux / n * SLEEP_EAR_RAISE, m[5] - uy / n * SLEEP_EAR_RAISE)
     if any(a.name == "emote_lick" for a in af.anims):
         af.anims.append(hoba(af, bank))
         af.names[klei.strhash("emote_hoba")] = "emote_hoba"

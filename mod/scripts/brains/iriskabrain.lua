@@ -16,7 +16,8 @@ local POUNCE_REACH = 2.5
 local POUNCE_COOLDOWN = 45
 local POUNCE_RETRY = 5
 local POUNCE_OWNER_DIST = 10
-local PREY_ONEOF_TAGS = {"butterfly", "bird"}
+local PREY_ONEOF_TAGS = {"butterfly", "bird", "rabbit"}
+local POUNCE_CHASE_TIME = 6  -- rabbits run from her (she is scarytoprey); give up after this
 local PREY_CANT_TAGS = {"INLIMBO"}
 
 local ITEM_FIND_DIST = 6
@@ -24,6 +25,20 @@ local ITEM_REACH = 1.5
 local ITEM_PLAY_COOLDOWN_MIN, ITEM_PLAY_COOLDOWN_MAX = 40, 120
 local ITEM_MUST_TAGS = {"_inventoryitem"}
 local ITEM_CANT_TAGS = {"INLIMBO", "NOCLICK", "FX", "fire", "smolder", "heavy", "trap"}
+
+local BEG_REACH = 2.5
+local BEG_PERIOD = 3
+local BEG_HOP_CHANCE = 0.35
+
+local SHELTER_FIND_DIST = 10
+local SHELTER_REACH = 1.2
+local SHELTER_MUST_TAGS = {"shelter"}
+local SHELTER_CANT_TAGS = {"FX", "NOCLICK", "DECOR", "INLIMBO", "stump", "burnt", "fire"}
+
+local THREAT_DIST = 6
+local THREAT_COOLDOWN = 15
+local THREAT_ONEOF_TAGS = {"hound", "spider", "catcoon"}
+local THREAT_CANT_TAGS = {"INLIMBO", "playerghost", "sleeping"}
 
 local TARGET_FOLLOW_DIST = 4
 local MAX_FOLLOW_DIST = 4.5
@@ -66,7 +81,13 @@ local function GetOwnerPos(inst)
 end
 
 local function FindPrey(self)
-    if self.inst.sg:HasStateTag("busy") or GetTime() < (self.nextpouncetime or 0) then
+    if self.inst.sg:HasStateTag("busy") or GetTime() < (self.nextpouncetime or 0) or self.inst:NeedsCover()
+        or TheWorld.state.israining then
+        return false
+    end
+    if self.prey ~= nil and GetTime() - (self.preystarttime or 0) > POUNCE_CHASE_TIME then
+        self.prey = nil
+        self.nextpouncetime = GetTime() + POUNCE_RETRY
         return false
     end
     local owner = GetOwner(self.inst)
@@ -75,6 +96,7 @@ local function FindPrey(self)
     end
     if self.prey == nil or not self.prey:IsValid() or self.prey:IsInLimbo() or not nearowner(self.prey) then
         self.prey = FindEntity(self.inst, POUNCE_FIND_DIST, nearowner, nil, PREY_CANT_TAGS, PREY_ONEOF_TAGS)
+        self.preystarttime = GetTime()
     end
     return self.prey ~= nil
 end
@@ -127,6 +149,71 @@ local function PlayWithItem(self)
     self.nextitemplaytime = GetTime() + GetRandomMinMax(ITEM_PLAY_COOLDOWN_MIN, ITEM_PLAY_COOLDOWN_MAX)
     if item ~= nil and item:IsValid() and not item:IsInLimbo() and not self.inst.sg:HasStateTag("busy") then
         self.inst.sg:GoToState("playwithitem", item)
+    end
+end
+
+local function GetBegTarget(inst)
+    local target = inst._begtarget
+    if target ~= nil and target:IsValid() and not target:HasTag("playerghost") and GetTime() < (inst._beguntil or 0) then
+        return target
+    end
+    inst._begtarget = nil
+    return nil
+end
+
+-- Leash leaves the locomotor heading for the player's exact spot, so stop her here
+local function Beg(self)
+    local target = GetBegTarget(self.inst)
+    if target == nil or self.inst.sg:HasStateTag("busy") then
+        return
+    end
+    self.inst.components.locomotor:Stop()
+    self.inst:ForceFacePoint(target:GetPosition())
+    if GetTime() >= (self.nextbegtime or 0) then
+        self.nextbegtime = GetTime() + BEG_PERIOD
+        self.inst.sg:GoToState(math.random() < BEG_HOP_CHANCE and "emote_cute" or "hungry")
+    end
+end
+
+local function FindShelter(self)
+    if not self.inst:NeedsCover() then
+        self.shelter = nil
+        return false
+    end
+    if self.shelter == nil or not self.shelter:IsValid() or self.shelter:HasTag("burnt") then
+        local owner = GetOwner(self.inst)
+        self.shelter = FindEntity(self.inst, SHELTER_FIND_DIST, function(v)
+            return owner == nil or v:IsNear(owner, ROAM_WANDER_DIST)
+        end, SHELTER_MUST_TAGS, SHELTER_CANT_TAGS)
+    end
+    return self.shelter ~= nil
+end
+
+local function GetShelterPos(self)
+    return self.shelter ~= nil and self.shelter:IsValid() and self.shelter:GetPosition() or nil
+end
+
+local function FindThreat(self)
+    if self.inst.sg:HasStateTag("busy") or GetTime() < (self.nextthreattime or 0) then
+        return false
+    end
+    -- only creatures in a fight: Webber's spiders, neutral spiders and calm catcoons have no combat target
+    self.threat = FindEntity(self.inst, THREAT_DIST, function(v)
+        local leader = v.components.follower ~= nil and v.components.follower:GetLeader() or nil
+        return v.components.combat ~= nil and v.components.combat.target ~= nil
+            and (leader == nil or not leader:HasTag("player"))
+            and (v.components.health == nil or not v.components.health:IsDead())
+    end, nil, THREAT_CANT_TAGS, THREAT_ONEOF_TAGS)
+    return self.threat ~= nil
+end
+
+local function Hiss(self)
+    self.nextthreattime = GetTime() + THREAT_COOLDOWN
+    local threat = self.threat
+    self.threat = nil
+    if threat ~= nil and threat:IsValid() and not self.inst.sg:HasStateTag("busy") then
+        self.inst:ForceFacePoint(threat:GetPosition())
+        self.inst.sg:GoToState("hiss")
     end
 end
 
@@ -309,6 +396,15 @@ function IriskaBrain:OnStart()
     local root = PriorityNode({
         WhileNode(function() return self.inst.sg:HasStateTag("jumping") end, "<busy state guard>",
             WaitNode(0.25)),
+        WhileNode(function() return GetTime() < (self.inst._frightuntil or 0) end, "Lightning Fright",
+            Leash(self.inst, function() return self.inst._frightpos end, 0.5, 0.5, true)),
+        WhileNode(function() return FindThreat(self) end, "Hiss",
+            ActionNode(function() Hiss(self) end)),
+        WhileNode(function() return GetBegTarget(self.inst) ~= nil end, "Beg",
+            PriorityNode{
+                Leash(self.inst, function() local t = GetBegTarget(self.inst) return t and t:GetPosition() end, BEG_REACH, BEG_REACH, true),
+                ActionNode(function() Beg(self) end),
+            }),
         WhileNode( function() return GetOwner(self.inst) end, "Has Owner",
             PriorityNode{
 				watch_game,
@@ -337,6 +433,13 @@ function IriskaBrain:OnStart()
                 Follow(self.inst, function() return GetOwner(self.inst) end, 0, ROAM_TARGET_DIST, ROAM_WANDER_DIST),
                 WhileNode(function() return WantsAffection(self) end, "Affection",
                     DoAction(self.inst, LoveOwner)),
+                WhileNode(function() return OwnerIsIdle(self) and FindShelter(self) end, "Shelter",
+                    PriorityNode{
+                        Leash(self.inst, function() return GetShelterPos(self) end, SHELTER_REACH, SHELTER_REACH),
+                        StandStill(self.inst),
+                    }),
+                WhileNode(function() return TheWorld.state.israining end, "Sit Out The Rain",
+                    StandStill(self.inst)),
                 WhileNode(function() return OwnerIsIdle(self) and FindItem(self) end, "Play With Item",
                     PriorityNode{
                         Leash(self.inst, function() return GetItemPos(self) end, ITEM_REACH, ITEM_REACH),
@@ -349,6 +452,13 @@ function IriskaBrain:OnStart()
             }),
 
         -- nobody has fed her yet (or her player left): hunt butterflies and stay around home
+        WhileNode(function() return FindShelter(self) end, "Shelter",
+            PriorityNode{
+                Leash(self.inst, function() return GetShelterPos(self) end, SHELTER_REACH, SHELTER_REACH),
+                StandStill(self.inst),
+            }),
+        WhileNode(function() return TheWorld.state.israining end, "Sit Out The Rain",
+            StandStill(self.inst)),
         WhileNode(function() return FindPrey(self) end, "Pounce",
             PriorityNode{
                 Leash(self.inst, function() return GetPreyPos(self) end, POUNCE_REACH, POUNCE_REACH, true),

@@ -65,6 +65,8 @@ SYMBOL_SCALE = {
     "catcoon_tail": 1.0,
     "catcoon_tail_flick": 1.0,
 }  # around each part's anchor
+FRAME_SCALE = {("nose", 1): 0.8 / 1.2}  # one symbol frame, on top of SYMBOL_SCALE; side nose at 0.8x Kittington's
+FRAME_OFFSET = {("nose", 1): (0.0, 8.0)}  # one symbol frame, build units; side nose lower on the snout
 FACE_SYMBOLS = (
     "eye",
     "nose",
@@ -129,7 +131,7 @@ def requad(f, rect, region, size):
 
 
 def reshape(build, place: dict, atlas1_size, override: dict | None = None):
-    """Copy of the build with free-shape parts re-quadded onto atlas-1 and SYMBOL_SCALE applied."""
+    """Copy of the build with free-shape parts re-quadded onto atlas-1 and per-symbol/frame scale and offset applied."""
     out = copy.deepcopy(build)
     out.name = NEW_BUILD_NAME
     if place:
@@ -138,8 +140,14 @@ def reshape(build, place: dict, atlas1_size, override: dict | None = None):
         if rel in place:
             requad(f, local_rect(rel, override), place[rel], atlas1_size)
     for h, fs in out.symbols.items():
-        s = SYMBOL_SCALE.get(out.names.get(h), 1.0)
+        name = out.names.get(h)
         for f in fs:
+            s = SYMBOL_SCALE.get(name, 1.0) * FRAME_SCALE.get((name, f.framenum), 1.0)
+            dx, dy = FRAME_OFFSET.get((name, f.framenum), (0.0, 0.0))
+            if dx or dy:
+                f.bbox = (f.bbox[0] + dx, f.bbox[1] + dy, f.bbox[2], f.bbox[3])
+                for v in f.verts:
+                    v.x, v.y = v.x + dx, v.y + dy
             f.bbox = tuple(c * s for c in f.bbox)
             for v in f.verts:
                 v.x, v.y = v.x * s, v.y * s

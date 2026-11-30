@@ -149,12 +149,14 @@ local function Poop(inst)
     inst.SoundEmitter:PlaySound("dontstarve/creatures/monkey/poopsplat")
 end
 
+-- never below ACTIVITY_MIN, so callers can divide by it
 local function GetActivity(inst)
-    local p = inst.components.perishable:GetPercent()
+    local perishable = inst.components.perishable
+    local p = perishable ~= nil and math.clamp(perishable:GetPercent() or 1, 0, 1) or 1
     if p >= HUNGRY_PERISH_PERCENT then
         return 1
     end
-    return ACTIVITY_MIN + (1 - ACTIVITY_MIN) * p / HUNGRY_PERISH_PERCENT
+    return math.max(ACTIVITY_MIN, ACTIVITY_MIN + (1 - ACTIVITY_MIN) * p / HUNGRY_PERISH_PERCENT)
 end
 
 -- 0 when fed, 1 when starving

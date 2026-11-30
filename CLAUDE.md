@@ -98,7 +98,7 @@ uv run python iriska_art.py build                   # ../mod/anim/iriska_build.z
 
 ## Releases
 - `version` in `mod/modinfo.lua` is the version; a release is the git tag `vX.Y.Z` matching it. `tools/release.sh X.Y.Z "notes"` sets the version, runs the checks, commits `chore: release vX.Y.Z` and tags.
-- CI (`.github/workflows/ci.yml`): every push and PR runs `tools/check_lua.py` (Lua 5.1 syntax + every global must be in its allowlists, verified against the game's scripts / mod env); a `v*` tag also checks the tag against modinfo and attaches `iriska-the-cat-vX.Y.Z.zip` (folder `iriska/`) to a GitHub release.
+- CI (`.github/workflows/ci.yml`): every push and PR runs `tools/check_lua.py` (Lua 5.1 syntax + every global must be in its allowlists, verified against the game's scripts / mod env); a `v*` tag also checks the tag against modinfo and attaches `iriska-the-cat-vX.Y.Z.zip` (folder `iriska/`) to a GitHub release; Actions, CI, Run workflow (on `main`, input `tag`) builds the release for an existing tag if the tag push did not trigger it.
 - Steam Workshop uploads go through Klei's ModUploader (Steam: Don't Starve Mod Tools, under Proton; select the published mod, Update Data = `mods/iriska-dev`, patch notes, Publish). It writes `mod.manifest` (a per-file hash list every DST Workshop mod has) and refuses an unchanged version; `steamcmd workshop_build_item` can't produce the manifest. Preview image must be JPG: `workshop_preview.jpg`.
 
 ## Conventions

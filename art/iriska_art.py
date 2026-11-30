@@ -54,7 +54,12 @@ SYMBOL_SCALE = {
     "catcoon_tail": 1.2,
     "catcoon_tail_flick": 1.2,
 }  # around each part's anchor
-FRAME_SHIFT = {("nose", 1): (-8.0, -1.5), ("nose", 4): (-8.0, -1.5)}  # side noses sat on Kittington's long snout
+FACE_SYMBOLS = (
+    "eye",
+    "nose",
+    "mask",
+    "ear",
+)  # placed closer to the head anchor by the head's scale, in every anim frame
 TAIL_SYMBOLS = ("catcoon_tail", "catcoon_tail_flick")
 TAIL_WRAPPED = {("catcoon_tail", 3)}  # sleep_loop: tail wrapped around the front, base hooks back onto the body
 TAIL_HOLD = {0: 1}  # frame 0 is the long idle hold; draw it exactly like frame 1 so the swish starts without a jump
@@ -109,7 +114,7 @@ def requad(f, rect, region, size):
 
 
 def reshape(build, place: dict, atlas1_size, override: dict | None = None):
-    """Copy of the build with free-shape parts re-quadded onto atlas-1 and SYMBOL_SCALE/FRAME_SHIFT applied."""
+    """Copy of the build with free-shape parts re-quadded onto atlas-1 and SYMBOL_SCALE applied."""
     out = copy.deepcopy(build)
     out.name = NEW_BUILD_NAME
     if place:
@@ -120,10 +125,9 @@ def reshape(build, place: dict, atlas1_size, override: dict | None = None):
     for h, fs in out.symbols.items():
         s = SYMBOL_SCALE.get(out.names.get(h), 1.0)
         for f in fs:
-            dx, dy = FRAME_SHIFT.get((out.names.get(h), f.framenum), (0.0, 0.0))
-            f.bbox = (f.bbox[0] * s + dx, f.bbox[1] * s + dy, f.bbox[2] * s, f.bbox[3] * s)
+            f.bbox = tuple(c * s for c in f.bbox)
             for v in f.verts:
-                v.x, v.y = v.x * s + dx, v.y * s + dy
+                v.x, v.y = v.x * s, v.y * s
     return out
 
 
@@ -586,17 +590,21 @@ def iriska_anims(args, anim_zip: str) -> klei.AnimFile:
     bank = klei.strhash(NEW_BANK)
     af.names[bank] = NEW_BANK
     head, ear = klei.strhash("head"), klei.strhash("ear")
+    face = {klei.strhash(n) for n in FACE_SYMBOLS}
+    k = SYMBOL_SCALE["head"]
     for a in af.anims:
         a.bank = bank
-        if a.name not in EAR_FOLLOW_HEAD:
-            continue
         for fr in a.frames:
             h = next((e for e in fr if e.symbol == head), None)
             if h is None:
                 continue
+            hx, hy = h.matrix[4], h.matrix[5]
             up = math.atan2(h.matrix[3], h.matrix[2])
             for e in fr:
-                if e.symbol == ear:
+                if e.symbol in face:
+                    m = e.matrix
+                    e.matrix = (*m[:4], hx + (m[4] - hx) * k, hy + (m[5] - hy) * k)
+                if e.symbol == ear and a.name in EAR_FOLLOW_HEAD:
                     e.matrix = rotate_matrix(e.matrix, up - math.atan2(e.matrix[3], e.matrix[2]))
     return af
 

@@ -165,8 +165,8 @@ def skin(line: np.ndarray, strip, puff: float, ref_len: float):
     d = (rel * norm[idx]).sum(axis=1)
     along = (rel * tang[idx]).sum(axis=1)
     h = hw[idx]
-    cap = ((idx == 0) & (along < 0)) | ((idx == len(line) - 1) & (along > 0))
-    inside = (h > 0.5) & np.where(cap, np.hypot(along, d) <= h, np.abs(d) <= h)
+    cap = (idx == len(line) - 1) & (along > 0)
+    inside = (h > 0.5) & ~((idx == 0) & (along < 0)) & np.where(cap, np.hypot(along, d) <= h, np.abs(d) <= h)
     col = sx[idx] + np.where(cap, -along, along) * du[idx]
     row = np.interp(col, np.arange(sw), centre) + np.divide(d, h, out=np.zeros_like(d), where=h > 0) * np.interp(
         col, np.arange(sw), half

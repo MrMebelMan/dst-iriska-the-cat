@@ -622,32 +622,24 @@ def cmd_preview(args):
     out = WORK / "preview"
     out.mkdir(parents=True, exist_ok=True)
     rows = []
-    caches = {"orig": {}, "new": {}}
+    cache = {}
     for anim_zip in PREVIEW_ANIMS:
-        orig_anims = klei.read_anims(zipfile.ZipFile(game_anim_dir(args) / anim_zip).read("anim.bin"))
-        new_anims = iriska_anims(args, anim_zip).anims
-        for a, na in zip(orig_anims, new_anims, strict=True):
+        for a in iriska_anims(args, anim_zip).anims:
             if len(a.frames) <= 4:
                 continue
             fname = f"{a.name}-{a.facing}"
-            for key, bd, at, an in (("orig", build, atlas, a), ("new", new_build, new_atlas, na)):
-                imgs = [render(bd, at, els, caches[key]) for els in an.frames]
-                imgs[0].save(
-                    out / f"{fname}-{key}.webp",
-                    save_all=True,
-                    append_images=imgs[1:],
-                    duration=round(1000 / a.framerate),
-                    loop=0,
-                )
-            label = f"{a.name} {klei.FACINGS.get(a.facing, a.facing)}"
-            rows.append((label, f"preview/{fname}-orig.webp", f"preview/{fname}-new.webp"))
+            imgs = [render(new_build, new_atlas, els, cache) for els in a.frames]
+            imgs[0].save(
+                out / f"{fname}.webp", save_all=True, append_images=imgs[1:], duration=round(1000 / a.framerate), loop=0
+            )
+            rows.append((f"{a.name} {klei.FACINGS.get(a.facing, a.facing)}", f"preview/{fname}.webp"))
     parts = []
     for sym, f, rel in frames(new_build):
         stem = f"{sym}-{f.framenum}"
         cut_part(new_atlas, f).save(out / f"part-{stem}.png")
         raw = NEW_PARTS / rel.parent / f"{rel.stem}.raw.png"
         raw_src = f"iriska/parts/{rel.parent}/{raw.name}" if raw.exists() else None
-        parts.append((stem, f"kittington/parts/{rel}", f"preview/part-{stem}.png", raw_src, (NEW_PARTS / rel).exists()))
+        parts.append((stem, f"preview/part-{stem}.png", raw_src, (NEW_PARTS / rel).exists()))
     page = WORK / "preview.html"
     page.write_text(preview_html(rows, parts, n))
     print(f"{n} generated parts applied; open {page}")
@@ -656,17 +648,14 @@ def cmd_preview(args):
 def preview_html(rows, parts, n) -> str:
     e = html.escape
     v = f"?v={int(time.time())}"
-    comp = "".join(
-        f"<figure><figcaption>{e(lbl)}</figcaption><div class=pair><img src='{o}{v}'><img src='{w}{v}'></div></figure>"
-        for lbl, o, w in rows
-    )
+    comp = "".join(f"<figure><figcaption>{e(lbl)}</figcaption><img src='{w}{v}'></figure>" for lbl, w in rows)
     cells = ""
-    for s, o, w, r, done in parts:
+    for s, w, r, done in parts:
         raw = f'<img src="{r}{v}">' if r else ""
         cls = "" if done else "todo"
         cells += (
             f'<figure class="{cls}"><figcaption>{e(s)}</figcaption><div class=pair>'
-            f'<img src="{o}{v}"><img src="{w}{v}">{raw}</div></figure>'
+            f'<img src="{w}{v}">{raw}</div></figure>'
         )
     return f"""<!doctype html><html><head><meta charset=utf-8><title>Iriska art preview</title><style>
 :root{{color-scheme:light dark;--bg:#f4f1ea;--fg:#222;--card:#fff;--muted:#888}}
@@ -679,9 +668,8 @@ figcaption{{font-size:12px;color:var(--muted);margin-bottom:4px}}
 img{{max-width:420px;background:repeating-conic-gradient(#ccc 0 25%,#fff 0 50%) 0 0/16px 16px}}
 </style></head><body>
 <h1>Iriska art preview</h1>
-<p>{n} generated parts applied. Left: Kittington, right: Iriska as the game will draw it
-(clipped to the original part outline).
-Part cards also show the raw API output; faded cards have no generated part yet.</p>
+<p>{n} generated parts applied, drawn as the game will draw them.
+Part cards also show the raw API output; faded cards are still Kittington's.</p>
 <h2>Animations</h2><div class=grid>{comp}</div>
 <h2>Parts</h2><div class=grid>{cells}</div>
 </body></html>"""

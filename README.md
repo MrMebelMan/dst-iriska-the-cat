@@ -3,11 +3,14 @@
 A Don't Starve Together mod that adds Iriska, a chubby fluffy cat, to your world. There is one Iriska per world, shared by all players. She appears near the portal and follows whoever fed her last.
 
 What she does:
-- Eats almost anything (meat, veggies, cooked food) and loves Fish Sticks. The hungrier she gets, the slower and lazier she is, and the more she begs.
-- Anyone can feed and pet her. Being near her slowly restores sanity.
-- Naps (only when her player is settled at base), hunts butterflies, birds and rabbits, bats at items lying around.
-- Evening zoomies with meows.
-- Begs when someone opens an Ice Box or Crock Pot, hides from rain and heat under trees, hisses at hounds, spiders and catcoons that are fighting, bolts from lightning.
+- Eats almost anything and loves Fish Sticks. The hungrier she gets, the slower and lazier she is, and the more she begs for food.
+- Being near her slowly restores sanity.
+- Naps when her player settles down at base, plays with butterflies, birds and rabbits, and bats at items lying around.
+- Gets the evening zoomies.
+- Meows.
+- Begs when someone opens an Ice Box or Crock Pot.
+- Hides from rain and heat under trees.
+- Hisses at hounds, spiders and catcoons that are fighting, and bolts from lightning.
 - Sometimes leaves a small manure after a meal.
 
 ## Install

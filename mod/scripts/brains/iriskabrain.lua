@@ -81,6 +81,11 @@ local function Pounce(self)
     end
 end
 
+local function OwnerIsClose(inst)
+    local owner = GetOwner(inst)
+    return owner ~= nil and owner:IsNear(inst, MAX_FOLLOW_DIST)
+end
+
 -- non-blocking affection check, so she can roam while near her leader
 local function WantsAffection(self)
     if GetTime() < (self.nextaffectiontime or 0) then
@@ -88,11 +93,6 @@ local function WantsAffection(self)
     end
     self.nextaffectiontime = GetTime() + AFFECTION_CHECK_PERIOD
     return OwnerIsClose(self.inst) and self.inst:IsAffectionate()
-end
-
-local function OwnerIsClose(inst)
-    local owner = GetOwner(inst)
-    return owner ~= nil and owner:IsNear(inst, MAX_FOLLOW_DIST)
 end
 
 local function LoveOwner(inst)

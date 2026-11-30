@@ -8,6 +8,7 @@ import html
 import io
 import mimetypes
 import os
+import shutil
 import sys
 import zipfile
 from pathlib import Path
@@ -24,6 +25,7 @@ NEW_PARTS = WORK / "iriska" / "parts"
 PHOTOS = ROOT / "photos"
 PROMPT = ROOT / "prompt.txt"
 PART_NOTES = ROOT / "prompts"
+VARIANTS = WORK / "iriska" / "variants"
 MOD_ANIM = ROOT.parent / "mod" / "anim"
 
 SRC_BUILD = "kittington_build.zip"
@@ -79,9 +81,9 @@ def load_build(args):
     return raw, build, klei.read_ktex(z.read("atlas-0.tex"))
 
 
-def local_rect(rel: Path):
+def local_rect(rel: Path, override: dict | None = None):
     """Part box (x0, y0, x1, y1) in build space for parts drawn outside Kittington's outline, else None."""
-    src = NEW_PARTS / rel
+    src = part_file(rel, override)
     if not src.exists():
         return None
     text = Image.open(src).text.get("local_rect")
@@ -100,12 +102,12 @@ def requad(f, rect, aw, ah):
     f.bbox = ((x0 + x1) / 2, (y0 + y1) / 2, x1 - x0, y1 - y0)
 
 
-def reshape(build, atlas_size):
+def reshape(build, atlas_size, override: dict | None = None):
     """Copy of the build with redrawn-outline parts re-quadded and SYMBOL_SCALE applied; atlas regions unchanged."""
     out = copy.deepcopy(build)
     out.name = NEW_BUILD_NAME
     for _, f, rel in frames(out):
-        rect = local_rect(rel)
+        rect = local_rect(rel, override)
         if rect:
             requad(f, rect, *atlas_size)
     for h, fs in out.symbols.items():
@@ -167,19 +169,23 @@ def fit_to(new: Image.Image, orig: Image.Image, thresh: int = FIT_ALPHA) -> Imag
     return out
 
 
-def assemble_atlas(build, atlas: Image.Image) -> tuple[Image.Image, int]:
+def part_file(rel: Path, override: dict | None = None) -> Path:
+    return (override or {}).get(rel, NEW_PARTS / rel)
+
+
+def assemble_atlas(build, atlas: Image.Image, override: dict | None = None) -> tuple[Image.Image, int]:
     """Copy of the atlas with every generated part pasted over its original region."""
     out = atlas.copy()
     aw, ah = atlas.size
     n = 0
     for sym, f, rel in frames(build):
-        src = NEW_PARTS / rel
+        src = part_file(rel, override)
         if not src.exists():
             continue
         x0, y0, x1, y1 = f.atlas_rect(aw, ah)
         img = Image.open(src).convert("RGBA")
         orig = cut_part(atlas, f)
-        whole = local_rect(rel) is not None
+        whole = local_rect(rel, override) is not None
         if whole:
             img.load()
         elif sym in CORE_ONLY:
@@ -358,11 +364,15 @@ def cmd_generate(args):
     if not ORIG_PARTS.is_dir():
         sys.exit("run extract first")
     wanted = set(args.symbols.split(",")) if args.symbols else None
+    frame_nums = {int(n) for n in args.frames.split(",")} if args.frames else None
+    out_root = VARIANTS / args.variant if args.variant else NEW_PARTS
     todo = []
     for src in sorted(ORIG_PARTS.glob("*/*.png")):
         if wanted and src.parent.name not in wanted:
             continue
-        dst = NEW_PARTS / src.relative_to(ORIG_PARTS)
+        if frame_nums is not None and int(src.stem.rsplit("-", 1)[1]) not in frame_nums:
+            continue
+        dst = out_root / src.relative_to(ORIG_PARTS)
         if dst.exists() and not args.force:
             continue
         todo.append((src, dst))
@@ -386,6 +396,11 @@ def cmd_generate(args):
         notes = PART_NOTES / f"{src.parent.name}.txt"
         if notes.exists():
             prompt += "\nInstructions for this part (these override the ones above):\n" + notes.read_text()
+        if args.variant:
+            prompt += (
+                "\nVariant (overrides everything above where it differs):\n"
+                + (PART_NOTES / "variants" / f"{args.variant}.txt").read_text()
+            )
         print(f"[{i}/{len(todo)}] {src.relative_to(ORIG_PARTS)}", flush=True)
         out = api_edit(args, canvas, photo_files, prompt, (CANVAS, CANVAS))
         if out.size != (CANVAS, CANVAS):
@@ -459,6 +474,69 @@ def cmd_blank(args):
             Image.new("RGBA", part_size(f)).save(NEW_PARTS / rel)
             n += 1
     print(f"blanked {n} parts")
+
+
+def cmd_variants(args):
+    _, build, atlas = load_build(args)
+    anims = klei.read_anims(zipfile.ZipFile(game_anim_dir(args) / "kittington_basic.zip").read("anim.bin"))
+    poses = [next(a for a in anims if a.name == "idle_loop" and a.facing == fc).frames[0] for fc in (192, 5)]
+    out = WORK / "preview"
+    out.mkdir(parents=True, exist_ok=True)
+    names = ["current"] + sorted(p.name for p in VARIANTS.iterdir() if p.is_dir()) if VARIANTS.is_dir() else ["current"]
+    cells = ""
+    for name in names:
+        override = (
+            {}
+            if name == "current"
+            else {p.relative_to(VARIANTS / name): p for p in (VARIANTS / name).glob("*/*.png") if ".raw" not in p.name}
+        )
+        at, _ = assemble_atlas(build, atlas, override)
+        bd = reshape(build, atlas.size, override)
+        imgs = ""
+        for i, els in enumerate(poses):
+            render(bd, at, els, {}).crop((60, 100, 360, 400)).save(out / f"variant-{name}-{i}.png")
+            imgs += f'<img src="preview/variant-{name}-{i}.png">'
+        cells += f"<figure><figcaption>{html.escape(name)}</figcaption><div class=pair>{imgs}</div></figure>"
+    page = WORK / "variants.html"
+    page.write_text(f"""<!doctype html><html><head><meta charset=utf-8><title>Iriska variants</title><style>
+:root{{color-scheme:light dark;--bg:#f4f1ea;--fg:#222;--card:#fff;--muted:#888}}
+@media (prefers-color-scheme:dark){{:root{{--bg:#1d1c1a;--fg:#eee;--card:#2a2926;--muted:#999}}}}
+body{{background:var(--bg);color:var(--fg);font:14px system-ui,sans-serif;margin:16px}}
+.grid{{display:flex;flex-wrap:wrap;gap:12px}} figure{{background:var(--card);margin:0;padding:8px;border-radius:6px}}
+figcaption{{font-size:14px;margin-bottom:4px}} .pair{{display:flex;gap:6px}} img{{max-width:300px;background:#fff}}
+</style></head><body><h1>Iriska variants</h1><p>Apply one with <code>use-variant NAME</code>.</p>
+<div class=grid>{cells}</div></body></html>""")
+    print(f"open {page}")
+
+
+def cmd_use_variant(args):
+    src = VARIANTS / args.name
+    if not src.is_dir():
+        sys.exit(f"no variant {src}")
+    n = 0
+    for p in src.glob("*/*.png"):
+        dst = NEW_PARTS / p.relative_to(src)
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(p, dst)
+        n += ".raw" not in p.name
+    print(f"applied {n} parts from {args.name}")
+
+
+def cmd_copy_frame(args):
+    """Draw Kittington's frame `src` wherever frame `dst` of the same symbol is used."""
+    _, build, atlas = load_build(args)
+    sym, a = args.src.rsplit("-", 1)
+    _, b = args.dst.rsplit("-", 1)
+    fs = {f.framenum: f for f in build.symbols[klei.strhash(sym)]}
+    f = fs[int(a)]
+    img = cut_part(atlas, f)
+    x0, y0 = f.bbox[0] - img.width / 2, f.bbox[1] - img.height / 2
+    info = PngInfo()
+    info.add_text("local_rect", f"{x0},{y0},{x0 + img.width},{y0 + img.height}")
+    dst = NEW_PARTS / sym / f"{sym}-{b}.png"
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    img.save(dst, pnginfo=info)
+    print(f"{args.dst} now draws {args.src}")
 
 
 def cmd_preview(args):
@@ -547,6 +625,8 @@ def main():
     sub.add_parser("extract", help="cut Kittington parts into work/kittington/parts").set_defaults(fn=cmd_extract)
     g = sub.add_parser("generate", help="redraw parts from photos via the OpenAI image API")
     g.add_argument("--symbols", help="comma-separated symbol names, e.g. head,ear")
+    g.add_argument("--frames", help="comma-separated frame numbers, e.g. 0,4")
+    g.add_argument("--variant", help="write to work/iriska/variants/<name>/ with prompts/variants/<name>.txt added")
     g.add_argument("--limit", type=int, help="stop after this many calls")
     g.add_argument("--model", default="gpt-image-2.6-sunburst")
     g.add_argument("--quality", default="high", choices=["low", "medium", "high", "xhigh", "max"])
@@ -571,6 +651,14 @@ def main():
     bl = sub.add_parser("blank", help="replace parts with transparent images (part not drawn)")
     bl.add_argument("--symbols", required=True, help="comma-separated symbol names, e.g. mask")
     bl.set_defaults(fn=cmd_blank)
+    sub.add_parser("variants", help="write work/variants.html comparing variant sets").set_defaults(fn=cmd_variants)
+    uv = sub.add_parser("use-variant", help="copy a variant's parts into work/iriska/parts")
+    uv.add_argument("name")
+    uv.set_defaults(fn=cmd_use_variant)
+    cf = sub.add_parser("copy-frame", help="draw one Kittington frame in place of another, e.g. nose-7 nose-0")
+    cf.add_argument("src")
+    cf.add_argument("dst")
+    cf.set_defaults(fn=cmd_copy_frame)
     sub.add_parser("preview", help="write work/preview.html").set_defaults(fn=cmd_preview)
     sub.add_parser("build", help=f"write mod/anim/{NEW_BUILD_NAME}.zip").set_defaults(fn=cmd_build)
     args = p.parse_args()

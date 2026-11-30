@@ -49,7 +49,7 @@ SYMBOL_SCALE = {
     "catcoon_tail": 1.2,
     "catcoon_tail_flick": 1.2,
 }  # around each part's anchor
-FRAME_SHIFT = {("nose", 1): (-15.0, -3.0), ("nose", 4): (-15.0, -3.0)}  # side noses sat on Kittington's long snout
+FRAME_SHIFT = {("nose", 1): (-8.0, -1.5), ("nose", 4): (-8.0, -1.5)}  # side noses sat on Kittington's long snout
 TAIL_SYMBOLS = ("catcoon_tail", "catcoon_tail_flick")
 TAIL_ANIMATED = {
     "catcoon_tail_flick"

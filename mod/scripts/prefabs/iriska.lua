@@ -1,0 +1,190 @@
+local brain = require("brains/iriskabrain")
+
+local assets =
+{
+    Asset("ANIM", "anim/iriska_build.zip"),
+    Asset("ANIM", "anim/iriska_basic.zip"),
+    Asset("ANIM", "anim/iriska_emotes.zip"),
+    Asset("ANIM", "anim/iriska_traits.zip"),
+    Asset("ANIM", "anim/iriska_jump.zip"),
+}
+
+local WAKE_TO_FOLLOW_DISTANCE = 6
+local SLEEP_NEAR_LEADER_DISTANCE = 5
+
+local HUNGRY_PERISH_PERCENT = 0.5
+local STARVING_PERISH_PERCENT = 0.2
+
+local function GetLeader(inst)
+    return inst.components.follower:GetLeader()
+end
+
+local function IsLeaderSleeping(inst)
+    local leader = GetLeader(inst)
+    return leader ~= nil and leader:HasTag("sleeping")
+end
+
+local function ShouldWakeUp(inst)
+    local leader = GetLeader(inst)
+    if leader == nil then
+        return DefaultWakeTest(inst)
+    end
+    return (DefaultWakeTest(inst) and not IsLeaderSleeping(inst)) or not inst.components.follower:IsNearLeader(WAKE_TO_FOLLOW_DISTANCE)
+end
+
+local function ShouldSleep(inst)
+    local leader = GetLeader(inst)
+    if leader == nil then
+        return DefaultSleepTest(inst)
+    end
+    return (DefaultSleepTest(inst) or IsLeaderSleeping(inst))
+        and inst.components.follower:IsNearLeader(SLEEP_NEAR_LEADER_DISTANCE)
+end
+
+local function oneat(inst, food, feeder)
+    local perish = inst.components.perishable:GetPercent()
+    local is_wellfed = inst.components.crittertraits:IsDominantTrait("wellfed")
+    if perish <= STARVING_PERISH_PERCENT then
+        inst.components.perishable.perishtime = math.max(inst.components.perishable.perishtime - TUNING.CRITTER_HUNGERTIME_DELTA, is_wellfed and TUNING.CRITTER_DOMINANTTRAIT_HUNGERTIME_MIN or TUNING.CRITTER_HUNGERTIME_MIN)
+    elseif perish <= HUNGRY_PERISH_PERCENT then
+        inst.components.perishable.perishtime = math.min(inst.components.perishable.perishtime + TUNING.CRITTER_HUNGERTIME_DELTA, is_wellfed and TUNING.CRITTER_DOMINANTTRAIT_HUNGERTIME_MAX or TUNING.CRITTER_HUNGERTIME_MAX)
+    elseif is_wellfed and inst.components.perishable.perishtime < TUNING.CRITTER_DOMINANTTRAIT_HUNGERTIME_MIN then
+        inst.components.perishable.perishtime = TUNING.CRITTER_DOMINANTTRAIT_HUNGERTIME_MIN
+    end
+
+    inst.components.perishable:SetPercent(1)
+    inst.components.perishable:StartPerishing()
+
+    -- whoever fed her last is the one she follows
+    if feeder ~= nil and feeder:IsValid() and feeder:HasTag("player") then
+        inst.components.follower:SetLeader(feeder)
+    end
+end
+
+local function GetPeepChance(inst)
+    local hunger_percent = inst.components.perishable:GetPercent()
+    if hunger_percent <= 0 then
+        return 0.8
+    elseif hunger_percent < STARVING_PERISH_PERCENT then
+        return (0.2 - hunger_percent) * 2
+    elseif hunger_percent < HUNGRY_PERISH_PERCENT then
+        return 0.025
+    end
+    return 0
+end
+
+local function IsAffectionate(inst)
+    return inst.components.perishable == nil or inst.components.perishable:GetPercent() > STARVING_PERISH_PERCENT
+end
+
+local function IsHungry(inst)
+    return inst.components.perishable ~= nil and inst.components.perishable:GetPercent() <= HUNGRY_PERISH_PERCENT
+end
+
+local function IsPlayful(inst)
+    return IsAffectionate(inst)
+end
+
+local function IsSuperCute(inst)
+    return true
+end
+
+local function RememberHome(inst)
+    if inst.components.knownlocations:GetLocation("home") == nil then
+        inst.components.knownlocations:RememberLocation("home", inst:GetPosition())
+    end
+end
+
+local function fn()
+    local inst = CreateEntity()
+
+    inst.entity:AddTransform()
+    inst.entity:AddAnimState()
+    inst.entity:AddSoundEmitter()
+    inst.entity:AddDynamicShadow()
+    inst.entity:AddNetwork()
+
+    inst.DynamicShadow:SetSize(1, .33)
+    inst.Transform:SetSixFaced()
+
+    inst.AnimState:SetBank("iriska")
+    inst.AnimState:SetBuild("iriska_build")
+    inst.AnimState:PlayAnimation("idle_loop")
+
+    MakeCharacterPhysics(inst, 1, .5)
+    inst.Physics:SetDontRemoveOnSleep(true)
+
+    inst:AddTag("critter")
+    inst:AddTag("companion")
+    inst:AddTag("notraptrigger")
+    inst:AddTag("noauradamage")
+    inst:AddTag("small_livestock")
+    inst:AddTag("NOBLOCK")
+    inst:AddTag("iriska")
+    -- any player may feed her, not only her leader
+    inst:AddTag("fedbyall")
+
+    inst:AddComponent("spawnfader")
+
+    inst.entity:SetPristine()
+
+    if not TheWorld.ismastersim then
+        return inst
+    end
+
+    inst.favoritefood = "fishsticks"
+
+    inst.GetPeepChance = GetPeepChance
+    inst.IsAffectionate = IsAffectionate
+    inst.IsSuperCute = IsSuperCute
+    inst.IsPlayful = IsPlayful
+    inst.IsHungry = IsHungry
+
+    inst.playmatetags = {"critter", "kitcoon"}
+
+    inst:AddComponent("inspectable")
+
+    inst:AddComponent("follower")
+    inst.components.follower:KeepLeaderOnAttacked()
+    inst.components.follower.keepdeadleader = true
+    inst.components.follower.keepleaderduringminigame = true
+
+    inst:AddComponent("knownlocations")
+
+    inst:AddComponent("sleeper")
+    inst.components.sleeper:SetResistance(3)
+    inst.components.sleeper.testperiod = GetRandomWithVariance(6, 2)
+    inst.components.sleeper:SetSleepTest(ShouldSleep)
+    inst.components.sleeper:SetWakeTest(ShouldWakeUp)
+
+    inst:AddComponent("eater")
+    inst.components.eater:SetDiet({ FOODGROUP.OMNI }, { FOODGROUP.OMNI })
+    inst.components.eater:SetOnEatFn(oneat)
+
+    inst:AddComponent("perishable")
+    inst.components.perishable:SetPerishTime(TUNING.CRITTER_HUNGERTIME)
+    inst.components.perishable:StartPerishing()
+
+    inst:AddComponent("locomotor")
+    inst.components.locomotor:EnableGroundSpeedMultiplier(true)
+    inst.components.locomotor:SetTriggersCreep(false)
+    inst.components.locomotor.softstop = true
+    inst.components.locomotor.walkspeed = TUNING.CRITTER_WALK_SPEED
+    inst.components.locomotor:SetAllowPlatformHopping(true)
+
+    inst:AddComponent("embarker")
+    inst.components.embarker.embark_speed = inst.components.locomotor.walkspeed
+    inst:AddComponent("drownable")
+
+    inst:AddComponent("crittertraits")
+    inst:AddComponent("timer")
+
+    inst:SetBrain(brain)
+    inst:SetStateGraph("SGiriska")
+
+    inst:DoTaskInTime(0, RememberHome)
+
+    return inst
+end
+
+return Prefab("iriska", fn, assets)

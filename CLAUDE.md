@@ -10,7 +10,13 @@ Multiplayer DST mod that adds Iriska, a cat. One Iriska per world, shared by all
 - `all_clients_require_mod = true`: the mod ships its own anim zip, so every client must download it.
 
 ## Layout
-- `mod/`: the mod folder as the game loads it (not created yet). `modinfo.lua`, `modmain.lua`, `scripts/prefabs/`, `scripts/brains/`, `scripts/stategraphs/`, `anim/iriska_build.zip` (written by `art/`).
+- `mod/`: the mod folder as the game loads it.
+  - `modinfo.lua`, `modmain.lua` (assets, strings, adds `iriskaspawner` to the forest world).
+  - `scripts/prefabs/iriska.lua`: adapted `MakeCritter` (critter_kitten): bank `iriska`, build `iriska_build`, tag `fedbyall` (anyone may feed her), feeding sets the feeder as follower leader, sleep tests work without a leader, knownlocation `home`.
+  - `scripts/brains/iriskabrain.lua`: game `crittersbrain` copy; without a leader she wanders around `home`.
+  - `scripts/stategraphs/SGiriska.lua`: game `SGcritter_kitten` copy (kittington sounds), requires the game's `SGcritter_common`.
+  - `scripts/components/iriskaspawner.lua`: forest-only world component; on load and at every new day, spawns her at the `multiplayer_portal` if no `iriska` exists (next to the first joining player if there is no portal). Critters have no health, so she can't die; the daily check covers removal.
+  - `anim/`: zips written by `art/ build`.
 - `art/`: art pipeline (Python, uv). `klei.py` reads/writes KTEX textures, `build.bin`, `anim.bin`; `iriska_art.py` is the CLI; `prompt.txt` is the image prompt template; `prompts/<symbol>.txt` adds instructions for one part (e.g. `eye`); `photos/` holds the cat photos (max 15).
 - `art/work/`, `ref/`: generated, gitignored.
 
@@ -25,7 +31,7 @@ Multiplayer DST mod that adds Iriska, a cat. One Iriska per world, shared by all
 - `modmain.lua` runs in a mod env: game globals via `GLOBAL.X`; register `PrefabFiles = {...}` and `Assets = { Asset("ANIM", "anim/iriska_build.zip") }`; hooks `AddPrefabPostInit`, `AddComponentPostInit`, `AddRecipe2`, `AddSimPostInit`; strings via `GLOBAL.STRINGS.NAMES.IRISKA` and `STRINGS.CHARACTERS.GENERIC.DESCRIBE.IRISKA`.
 - Prefab network split: code before `inst.entity:SetPristine()` runs on server and clients (transform, anim state, network, tags); after `if not TheWorld.ismastersim then return inst end` it is server only (components, brain, stategraph). Client-visible state goes through tags, replicas or net vars.
 - Base code to copy from (in `scripts.zip`): `prefabs/critters.lua` (`MakeCritter("critter_kitten", "kittington", 6, ...)`, six-faced), `brains/crittersbrain.lua`, `stategraphs/SGcritter_kitten.lua` + `SGcritter_common.lua`. Vanilla critters are per player (`petleash` component on the player, `follower` with that player as leader, adopted at the Critter Den via `critter_kitten_builder`); Iriska needs her own world-level spawn and leader handling.
-- Use `AnimState:SetBank("iriska")` + `AnimState:SetBuild("iriska_build")`, with `Asset("ANIM", ...)` for `anim/iriska_build.zip`, `anim/iriska_basic.zip`, `anim/iriska_emotes.zip`, `anim/iriska_traits.zip`. The `iriska_*` anims are Kittington's re-banked copies (Kittington stays untouched for other players' critters) with `EAR_FOLLOW_HEAD` edits: in sleep anims the ears are rotated to the head's up direction.
+- Use `AnimState:SetBank("iriska")` + `AnimState:SetBuild("iriska_build")`, with `Asset("ANIM", ...)` for `anim/iriska_build.zip` and `anim/iriska_{basic,emotes,traits,jump}.zip` (jump = boat hopping). The `iriska_*` anims are Kittington's re-banked copies (Kittington stays untouched for other players' critters) with `EAR_FOLLOW_HEAD` edits: in sleep anims the ears are rotated to the head's up direction.
 
 ## Art pipeline (`art/`)
 Run everything from `art/`. On NixOS enter `nix-shell shell.nix` first (puts zlib on the loader path for PyPI Pillow); elsewhere just use `uv`.
@@ -43,7 +49,7 @@ uv run python iriska_art.py use-variant lidded      # copy a variant's parts int
 uv run python iriska_art.py extra leg_up               # 1 API call: a part Kittington doesn't have (prompts/extra/leg_up.txt) -> work/iriska/extra/leg_up.png, added as symbol leg_up on atlas-1
 uv run python iriska_art.py blank --symbols mask        # part not drawn at all (Kittington's catcoon bandit mask; Iriska has none)
 uv run python iriska_art.py preview                 # work/preview.html: every animation of the iriska bank as an auto-cropped WebP (X_pre/X_loop/X_pst joined into one clip) + every part
-uv run python iriska_art.py build                   # ../mod/anim/iriska_build.zip (atlas-0 + atlas-1) and iriska_{basic,emotes,traits}.zip
+uv run python iriska_art.py build                   # ../mod/anim/iriska_build.zip (atlas-0 + atlas-1) and iriska_{basic,emotes,traits,jump}.zip
 ```
 - `generate` skips parts that already exist (`--force` redoes them); outputs go to `work/iriska/parts/`, the raw 1024px API image next to each as `*.raw.png`. Delete a part file to regenerate it.
 - Use `generate` for parts with few frames and `recolour` for parts with many animation frames (tail: 73): separate API calls per frame put patches in different places and flicker; `recolour` maps Kittington luminance to Iriska colours by quantile matching against the `--source` symbol's generated frames, so every frame gets the same mapping.
@@ -62,7 +68,8 @@ uv run python iriska_art.py build                   # ../mod/anim/iriska_build.z
 1. `ln -s ~/dst/mod "<game>/mods/iriska"` (once). Not yet confirmed that the game follows a symlinked mod folder; if Iriska is missing from the Mods list, copy `mod/` there instead.
 2. Start DST, Mods: enable Iriska, host a world.
 3. Check `master_server_log.txt` / `client_log.txt` for Lua errors.
-4. Console (backtick key, on the host): `c_spawn("iriska")`.
+4. Console (backtick key, on the host): `c_findnext("iriska")` to locate her, `c_give("fishsticks")` to get food, `TheWorld:PushEvent("ms_nextphase")` to step dusk/night.
+5. Lua syntax: `nix-shell -p lua5_1 --run 'luac -p <file>'` (DST runs Lua 5.1); game Lua files use CRLF, convert copies with `sed -i 's/\r$//'`.
 
 ## Conventions
 - Lua follows the game scripts' style (tabs/4 spaces as in the copied file, `local function`, `inst.components.x`).

@@ -10,6 +10,8 @@ from skimage.morphology import skeletonize
 
 STEP = 0.5
 TANGENT_WINDOW = 41
+PATH_WINDOW = 15
+PIVOT_JOIN = 40
 
 
 def strip_profile(strip: Image.Image):
@@ -30,19 +32,27 @@ def _skeleton_path(mask: np.ndarray, pivot) -> np.ndarray:
         return np.empty((0, 2))
     nbrs = {p: [(p[0] + dy, p[1] + dx) for dy in (-1, 0, 1) for dx in (-1, 0, 1)
                 if (dy or dx) and (p[0] + dy, p[1] + dx) in pts] for p in pts}  # fmt: skip
-    ends = [p for p in pts if len(nbrs[p]) == 1] or list(pts)
-    start = min(ends, key=lambda p: (p[1] - pivot[0]) ** 2 + (p[0] - pivot[1]) ** 2)
-    parent, dist, q = {start: None}, {start: 0}, deque([start])
-    while q:
-        p = q.popleft()
-        for n in nbrs[p]:
-            if n not in dist:
-                dist[n], parent[n] = dist[p] + 1, p
-                q.append(n)
-    p, path = max(dist, key=dist.get), []
+
+    def farthest(src):
+        parent, dist, q = {src: None}, {src: 0}, deque([src])
+        while q:
+            p = q.popleft()
+            for n in nbrs[p]:
+                if n not in dist:
+                    dist[n], parent[n] = dist[p] + 1, p
+                    q.append(n)
+        return max(dist, key=dist.get), parent
+
+    a, _ = farthest(next(iter(pts)))
+    b, parent = farthest(a)
+    p, path = b, []
     while p is not None:
         path.append((p[1], p[0]))
         p = parent[p]
+    if np.hypot(path[0][0] - pivot[0], path[0][1] - pivot[1]) < np.hypot(
+        path[-1][0] - pivot[0], path[-1][1] - pivot[1]
+    ):
+        path.reverse()
     return np.array(path[::-1], dtype=np.float64)
 
 
@@ -51,11 +61,13 @@ def centreline(mask: np.ndarray, pivot) -> np.ndarray:
     path = _skeleton_path(mask, pivot)
     if len(path) < 4:
         return path
-    k = min(7, len(path) // 2 * 2 - 1)
+    if np.linalg.norm(path[0] - pivot) < PIVOT_JOIN:
+        path = np.vstack([pivot, path])
+    k = min(PATH_WINDOW, len(path) // 2 * 2 - 1)
     pad = np.pad(path, ((k // 2, k // 2), (0, 0)), mode="edge")
     path = np.stack([np.convolve(pad[:, i], np.ones(k) / k, mode="valid") for i in (0, 1)], axis=1)
     edt = distance_transform_edt(mask)
-    for end in (0, -1):
+    for end in (-1,):
         p = path[end]
         t = p - path[end + 3 if end == 0 else end - 3]
         t /= np.linalg.norm(t) or 1
@@ -68,16 +80,19 @@ def centreline(mask: np.ndarray, pivot) -> np.ndarray:
     return np.stack([np.interp(s, cum, path[:, 0]), np.interp(s, cum, path[:, 1])], axis=1)
 
 
-def skin(part: Image.Image, pivot, strip, puff: float):
-    """Return the bent tail image and its box (x0, y0) offset in part pixels, or None if no centreline."""
+def part_centreline(part: Image.Image, pivot) -> np.ndarray:
+    return centreline(np.asarray(part.getchannel("A")) > 128, np.asarray(pivot, dtype=np.float64))
+
+
+def skin(line: np.ndarray, strip, puff: float, ref_len: float):
+    """Tail drawn along `line` plus its (x0, y0) offset; width from `ref_len`, so equal in every frame."""
     rgba, centre, half = strip
-    line = centreline(np.asarray(part.getchannel("A")) > 128, pivot)
     if len(line) < 4:
         return None
     length = STEP * (len(line) - 1)
     sw = rgba.shape[1]
     sx = np.linspace(0, sw - 1, len(line))
-    hw = np.interp(sx, np.arange(sw), half) / sw * length * puff
+    hw = np.interp(sx, np.arange(sw), half) / sw * ref_len * puff
     k = min(TANGENT_WINDOW, len(line) // 2 * 2 - 1)
     padded = np.pad(line, ((k // 2, k // 2), (0, 0)), mode="edge")
     line = np.stack([np.convolve(padded[:, i], np.ones(k) / k, mode="valid") for i in (0, 1)], axis=1)
@@ -94,15 +109,14 @@ def skin(part: Image.Image, pivot, strip, puff: float):
     d = (rel * norm[idx]).sum(axis=1)
     along = (rel * tang[idx]).sum(axis=1)
     h = hw[idx]
-    past_end = ((idx == 0) & (along < 0)) | ((idx == len(line) - 1) & (along > 0))
-    inside = ~past_end & (h > 0.5) & (np.abs(d) <= h)
-    col = sx[idx]
+    inside = (h > 0.5) & (np.abs(d) <= h)
+    col = sx[idx] + along * (sw - 1) / length
     row = np.interp(col, np.arange(sw), centre) + np.divide(d, h, out=np.zeros_like(d), where=h > 0) * np.interp(
         col, np.arange(sw), half
     )
     out = np.zeros((len(pts), 4), dtype=np.float32)
     for c in range(4):
-        out[:, c] = map_coordinates(rgba[..., c], [row, col], order=1, mode="nearest")
+        out[:, c] = map_coordinates(rgba[..., c], [row, col], order=1, mode="constant", cval=0.0)
     out[~inside, 3] = 0
     img = Image.fromarray(out.reshape(y1 - y0, x1 - x0, 4).clip(0, 255).astype(np.uint8), "RGBA")
     box = img.getchannel("A").getbbox()

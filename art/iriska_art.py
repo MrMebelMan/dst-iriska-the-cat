@@ -45,6 +45,7 @@ TAIL_SYMBOLS = ("catcoon_tail", "catcoon_tail_flick")
 TAIL_STRIP = WORK / "iriska" / "tail_strip.png"
 TAIL_PROMPT = ROOT / "tail_prompt.txt"
 STRIP_SIZE = (1536, 1024)
+PRICE_IN, PRICE_OUT = 8.0, 30.0  # USD per 1M image tokens (gpt-image-2.x pricing page)
 CORE_ONLY = {"eye"}  # Kittington's glow halo is not part of the shape
 PHOTO_EXT = {".png", ".jpg", ".jpeg", ".webp"}
 MAX_API_IMAGES = 16
@@ -262,6 +263,10 @@ def api_edit(args, first: Image.Image, photo_files, prompt: str, size) -> Image.
         quality=args.quality,
         output_format="png",
     )
+    u = res.usage
+    if u:
+        cost = (u.input_tokens * PRICE_IN + u.output_tokens * PRICE_OUT) / 1e6
+        print(f"    tokens in {u.input_tokens}, out {u.output_tokens}, about ${cost:.3f}", flush=True)
     return Image.open(io.BytesIO(base64.b64decode(res.data[0].b64_json))).convert("RGBA")
 
 
@@ -282,20 +287,28 @@ def cmd_tail_strip(args):
 
 
 def cmd_tail(args):
+    import numpy as np
+
     import tail
 
     if not TAIL_STRIP.exists():
         sys.exit("run tail-strip first")
     _, build, atlas = load_build(args)
     prof = tail.strip_profile(Image.open(TAIL_STRIP).convert("RGBA"))
-    n = 0
+    lines = {}
     for sym, f, rel in frames(build):
-        if sym not in TAIL_SYMBOLS:
-            continue
-        part = cut_part(atlas, f)
-        w, h = part.size
+        if sym in TAIL_SYMBOLS:
+            part = cut_part(atlas, f)
+            lines[rel] = (
+                f,
+                part.size,
+                tail.part_centreline(part, (part.width / 2 - f.bbox[0], part.height / 2 - f.bbox[1])),
+            )
+    ref_len = float(np.median([tail.STEP * (len(ln) - 1) for _, _, ln in lines.values() if len(ln) >= 4]))
+    n = 0
+    for rel, (f, (w, h), line) in lines.items():
         bx, by = f.bbox[0], f.bbox[1]
-        res = tail.skin(part, (w / 2 - bx, h / 2 - by), prof, args.puff)
+        res = tail.skin(line, prof, args.puff, ref_len)
         if res is None:
             print(f"  no centreline for {rel}, left as is")
             continue

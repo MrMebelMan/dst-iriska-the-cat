@@ -1,4 +1,0 @@
-- This is Iriska's nose and mouth (one expression per frame). Keep the exact shapes: nose on top, mouth lines, open mouth and tongue where shown.
-- Nose: brick-pink / rosy brown like in the photos, with a thin dark outline and a small light highlight, so it stands out against dark brown fur.
-- Mouth lines: dark brown-black ink. Open mouth inside: dark red-brown; tongue: pink.
-- Transparent background, nothing else.

@@ -39,8 +39,10 @@ DEFAULT_GAME = Path.home() / ".local/share/Steam/steamapps/common/Don't Starve T
 CANVAS = 1024
 FILL = 0.8
 FIT_ALPHA = 32
+FREE_SHAPE = {"head"}  # drawn in its own shape (round head), not fitted to Kittington's outline
+FREE_FILL = 0.55
 CORE_ALPHA = 200
-SYMBOL_SCALE = {"nose": 1.4, "catcoon_tail": 1.2, "catcoon_tail_flick": 1.2}  # around each part's anchor
+SYMBOL_SCALE = {"nose": 1.4, "ear": 0.75, "catcoon_tail": 1.2, "catcoon_tail_flick": 1.2}  # around each part's anchor
 TAIL_SYMBOLS = ("catcoon_tail", "catcoon_tail_flick")
 TAIL_STRIP = WORK / "iriska" / "tail_strip.png"
 TAIL_PROMPT = ROOT / "tail_prompt.txt"
@@ -227,9 +229,9 @@ def photos() -> list[Path]:
     return ps
 
 
-def to_canvas(part: Image.Image) -> tuple[Image.Image, tuple[int, int, int, int]]:
+def to_canvas(part: Image.Image, fill: float = FILL) -> tuple[Image.Image, tuple[int, int, int, int]]:
     """Centre the part on a square transparent canvas; return it and the box the part occupies."""
-    scale = FILL * CANVAS / max(part.size)
+    scale = fill * CANVAS / max(part.size)
     w, h = max(1, round(part.width * scale)), max(1, round(part.height * scale))
     box = ((CANVAS - w) // 2, (CANVAS - h) // 2, (CANVAS - w) // 2 + w, (CANVAS - h) // 2 + h)
     canvas = Image.new("RGBA", (CANVAS, CANVAS))
@@ -322,6 +324,19 @@ def cmd_tail(args):
     print(f"bent the tail strip onto {n} frames")
 
 
+def save_free_shape(out: Image.Image, box, size, f, dst: Path):
+    """Keep the whole drawing at the part's scale and record where it sits in build space."""
+    sx, sy = size[0] / (box[2] - box[0]), size[1] / (box[3] - box[1])
+    full = out.resize((round(out.width * sx), round(out.height * sy)), Image.Resampling.LANCZOS)
+    crop = opaque_box(full)
+    x0 = f.bbox[0] - size[0] / 2 + crop[0] - box[0] * sx
+    y0 = f.bbox[1] - size[1] / 2 + crop[1] - box[1] * sy
+    img = full.crop(crop)
+    info = PngInfo()
+    info.add_text("local_rect", f"{x0},{y0},{x0 + img.width},{y0 + img.height}")
+    img.save(dst, pnginfo=info)
+
+
 def cmd_generate(args):
     if not ORIG_PARTS.is_dir():
         sys.exit("run extract first")
@@ -344,9 +359,12 @@ def cmd_generate(args):
         return
     photo_files = photo_payload(refs)
     template = PROMPT.read_text()
+    _, build, _ = load_build(args)
+    by_rel = {rel: f for _, f, rel in frames(build)}
     for i, (src, dst) in enumerate(todo, 1):
         part = Image.open(src).convert("RGBA")
-        canvas, box = to_canvas(part)
+        free = src.parent.name in FREE_SHAPE
+        canvas, box = to_canvas(part, FREE_FILL if free else FILL)
         prompt = template.format(symbol=src.parent.name, nphotos=len(refs))
         notes = PART_NOTES / f"{src.parent.name}.txt"
         if notes.exists():
@@ -356,7 +374,10 @@ def cmd_generate(args):
         if out.size != (CANVAS, CANVAS):
             out = out.resize((CANVAS, CANVAS), Image.Resampling.LANCZOS)
         dst.parent.mkdir(parents=True, exist_ok=True)
-        out.crop(box).resize(part.size, Image.Resampling.LANCZOS).save(dst)
+        if free:
+            save_free_shape(out, box, part.size, by_rel[src.relative_to(ORIG_PARTS)], dst)
+        else:
+            out.crop(box).resize(part.size, Image.Resampling.LANCZOS).save(dst)
         (dst.parent / f"{dst.stem}.raw.png").write_bytes(png_bytes(out))
 
 

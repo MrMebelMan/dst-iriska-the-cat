@@ -21,6 +21,6 @@ git tag -a "v$version" -m "$notes"
 cat <<MSG
 Released v$version locally. Next:
   1. git push origin main "v$version"     (CI checks it and attaches iriska-the-cat-v$version.zip to a GitHub release)
-  2. Steam: Don't Starve Mod Tools -> select Iriska The Cat -> Update Data (the mods/iriska folder),
+  2. Steam: Don't Starve Mod Tools -> select Iriska The Cat -> Update Data (the mods/iriska-dev folder),
      Patch Notes: $notes -> Publish!
 MSG

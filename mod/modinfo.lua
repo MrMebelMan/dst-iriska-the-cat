@@ -1,6 +1,6 @@
 name = "Iriska The Cat"
--- a local copy (not the Workshop download) shows up as "(dev)" in the mods list
-if folder_name ~= nil and not folder_name:find("^workshop%-") then
+-- the development copy (mods/iriska-dev) shows up as "(dev)" in the mods list
+if folder_name ~= nil and folder_name:find("%-dev$") then
     name = name .. " (dev)"
 end
 description = "Iriska, a chubby fluffy cat who lives near the portal."

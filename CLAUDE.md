@@ -90,7 +90,7 @@ uv run python iriska_art.py build                   # ../mod/anim/iriska_build.z
 - In `SGiriska.lua`: cute emote (also after every meal) and an occasional idle meow -> `meow`, hungry -> `meow_annoyed`, nuzzle and pet -> `murr`, combat loop -> `hiss`.
 
 ## Testing in game
-1. DST ignores a symlinked mod folder. Make `<game>/mods/iriska` a real folder whose entries link back: `for f in modinfo.lua modmain.lua modicon.tex modicon.xml scripts anim sound; do ln -s ~/dst/mod/$f "<game>/mods/iriska/$f"; done` (new top-level files in `mod/` need a new link).
+1. DST ignores a symlinked mod folder. Make `<game>/mods/iriska-dev` a real folder whose entries link back: `for f in modinfo.lua modmain.lua modicon.tex modicon.xml scripts anim sound; do ln -s ~/dst/mod/$f "<game>/mods/iriska-dev/$f"; done`. A folder ending in `-dev` shows as "Iriska The Cat (dev)"; never enable it together with the Workshop copy. (new top-level files in `mod/` need a new link).
 2. Start DST, Mods: enable Iriska, host a world.
 3. Check `master_server_log.txt` / `client_log.txt` for Lua errors.
 4. Console (backtick key, on the host): `c_findnext("iriska")` to locate her, `c_give("fishsticks")` to get food, `TheWorld:PushEvent("ms_nextphase")` to step dusk/night, `c_findnext("iriska").sg:GoToState("zoomies")` for zoomies.
@@ -99,7 +99,7 @@ uv run python iriska_art.py build                   # ../mod/anim/iriska_build.z
 ## Releases
 - `version` in `mod/modinfo.lua` is the version; a release is the git tag `vX.Y.Z` matching it. `tools/release.sh X.Y.Z "notes"` sets the version, runs the checks, commits `chore: release vX.Y.Z` and tags.
 - CI (`.github/workflows/ci.yml`): every push and PR runs `tools/check_lua.py` (Lua 5.1 syntax + every global must be in its allowlists, verified against the game's scripts / mod env); a `v*` tag also checks the tag against modinfo and attaches `iriska-the-cat-vX.Y.Z.zip` (folder `iriska/`) to a GitHub release.
-- Steam Workshop uploads go through Klei's ModUploader (Steam: Don't Starve Mod Tools, under Proton; select the published mod, Update Data = `mods/iriska`, patch notes, Publish). It writes `mod.manifest` (a per-file hash list every DST Workshop mod has) and refuses an unchanged version; `steamcmd workshop_build_item` can't produce the manifest. Preview image must be JPG: `workshop_preview.jpg`.
+- Steam Workshop uploads go through Klei's ModUploader (Steam: Don't Starve Mod Tools, under Proton; select the published mod, Update Data = `mods/iriska-dev`, patch notes, Publish). It writes `mod.manifest` (a per-file hash list every DST Workshop mod has) and refuses an unchanged version; `steamcmd workshop_build_item` can't produce the manifest. Preview image must be JPG: `workshop_preview.jpg`.
 
 ## Conventions
 - Lua follows the game scripts' style (tabs/4 spaces as in the copied file, `local function`, `inst.components.x`).

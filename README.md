@@ -1,4 +1,4 @@
-# Iriska
+# Iriska The Cat
 
 A Don't Starve Together mod that adds Iriska, a chubby fluffy cat, to your world. There is one Iriska per world, shared by all players. She appears near the portal and follows whoever fed her last.
 
@@ -9,6 +9,7 @@ What she does:
 - Evening zoomies with meows.
 - Begs when someone opens an Ice Box or Crock Pot, hides from rain and heat under trees, hisses at hounds, spiders and catcoons that are fighting, bolts from lightning.
 - Sometimes leaves a small manure after a meal.
+- Speaks Russian when the [Russification Pack for DST](https://steamcommunity.com/sharedfiles/filedetails/?id=1240565842) is enabled.
 
 ## Install
 
@@ -16,7 +17,7 @@ The mod is not on the Steam Workshop. Every player who joins a world with Iriska
 
 1. Get the `mod` folder of this repository (download the repository as a zip and unpack it, or clone it).
 2. Copy the `mod` folder into the game's `mods` folder and rename the copy to `iriska`.
-3. Start Don't Starve Together, open **Host Game**, pick a world, go to the **Mods** tab, enable **Iriska** and start.
+3. Start Don't Starve Together, open **Host Game**, pick a world, go to the **Mods** tab, enable **Iriska The Cat** and start.
 
 Players who only join need step 1 and 2; the host enables the mod.
 

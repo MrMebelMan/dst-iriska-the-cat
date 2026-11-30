@@ -1,4 +1,4 @@
-name = "Iriska"
+name = "Iriska The Cat"
 description = "Iriska, a chubby fluffy cat who lives near the portal."
 author = "Iriska mod"
 version = "0.1.0"

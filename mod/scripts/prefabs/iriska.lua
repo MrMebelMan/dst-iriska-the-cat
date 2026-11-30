@@ -62,6 +62,14 @@ local prefabs =
     "poop",
 }
 
+-- hunger makes her sluggish: activity is 1 above HUNGRY_PERISH_PERCENT and falls to ACTIVITY_MIN when starving
+local ACTIVITY_MIN = 0.4
+local ACTIVITY_PERIOD = 2
+local MIN_SPEED_MULT = 0.5
+local BEG_CHANCE_HUNGRY = 1
+local BEG_COOLDOWN_HUNGRY = 60
+local NAP_CHANCE_MAX = 0.9
+
 local HUNGRY_PERISH_PERCENT = 0.5
 local STARVING_PERISH_PERCENT = 0.2
 
@@ -141,6 +149,25 @@ local function Poop(inst)
     inst.SoundEmitter:PlaySound("dontstarve/creatures/monkey/poopsplat")
 end
 
+local function GetActivity(inst)
+    local p = inst.components.perishable:GetPercent()
+    if p >= HUNGRY_PERISH_PERCENT then
+        return 1
+    end
+    return ACTIVITY_MIN + (1 - ACTIVITY_MIN) * p / HUNGRY_PERISH_PERCENT
+end
+
+-- 0 when fed, 1 when starving
+local function GetHungerLevel(inst)
+    return (1 - GetActivity(inst)) / (1 - ACTIVITY_MIN)
+end
+
+local function UpdateActivity(inst)
+    local speed = TUNING.CRITTER_WALK_SPEED * math.max(GetActivity(inst), MIN_SPEED_MULT)
+    inst.components.locomotor.walkspeed = speed
+    inst.components.embarker.embark_speed = speed
+end
+
 local function IsSheltered(inst)
     local x, y, z = inst.Transform:GetWorldPosition()
     return TheSim:CountEntities(x, y, z, SHELTER_RADIUS, SHELTER_MUST_TAGS, SHELTER_CANT_TAGS) > 0
@@ -175,6 +202,10 @@ local function TryZoomies(inst)
     end
     if retry then
         inst._zoomiestask = inst:DoTaskInTime(ZOOMIES_RETRY, TryZoomies)
+        return
+    end
+    -- a hungry cat has no energy to spare
+    if math.random() > GetActivity(inst) then
         return
     end
     inst.sg:GoToState("zoomies")
@@ -257,7 +288,7 @@ local function TryNap(inst)
     local hot = IsHot()
     local cooldown = hot and HOT_NAP_COOLDOWN or NAP_COOLDOWN
     if TheWorld.state.isnight or inst.components.sleeper:IsAsleep() or inst.sg:HasStateTag("busy")
-        or GetTime() - (inst._lastnap or -cooldown) < cooldown or math.random() > (hot and HOT_NAP_CHANCE or NAP_CHANCE) then
+        or GetTime() - (inst._lastnap or -cooldown) < cooldown or math.random() > math.min((hot and HOT_NAP_CHANCE or NAP_CHANCE) / GetActivity(inst), NAP_CHANCE_MAX) then
         return
     end
     local leader = GetLeader(inst)
@@ -305,10 +336,11 @@ end
 local function OnOpenContainer(inst, player, data)
     local container = data ~= nil and data.container or nil
     if container == nil or not (container:HasTag("fridge") or container:HasTag("stewer"))
-        or not inst:IsNear(player, BEG_RANGE) or GetTime() < (inst._nextbegtime or 0) or math.random() > BEG_CHANCE then
+        or not inst:IsNear(player, BEG_RANGE) or GetTime() < (inst._nextbegtime or 0)
+        or math.random() > BEG_CHANCE + (BEG_CHANCE_HUNGRY - BEG_CHANCE) * GetHungerLevel(inst) then
         return
     end
-    inst._nextbegtime = GetTime() + BEG_COOLDOWN
+    inst._nextbegtime = GetTime() + BEG_COOLDOWN + (BEG_COOLDOWN_HUNGRY - BEG_COOLDOWN) * GetHungerLevel(inst)
     inst._begtarget = player
     inst._beguntil = GetTime() + BEG_TIME
     if inst.components.sleeper:IsAsleep() then
@@ -428,6 +460,8 @@ local function fn()
     inst:ListenForEvent("ms_playerjoined", function(world, player) WatchPlayer(inst, player) end, TheWorld)
     inst.IsSheltered = IsSheltered
     inst.NeedsCover = NeedsCover
+    inst.GetActivity = GetActivity
+    inst:DoPeriodicTask(ACTIVITY_PERIOD, UpdateActivity)
     inst:ListenForEvent("ms_sendlightningstrike", function(world, pos) OnLightning(inst, pos) end, TheWorld)
     inst:DoTaskInTime(0, function()
         if not TheWorld.state.isday then

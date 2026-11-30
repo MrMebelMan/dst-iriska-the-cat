@@ -231,7 +231,7 @@ table.insert(states, State{
 			local r = math.random()
 			if r <= inst:GetPeepChance() then
 				inst.sg:GoToState("hungry")
-			elseif r <= (playful and EMOTE_CHANCE_PLAYFUL or EMOTE_CHANCE)
+			elseif r <= (playful and EMOTE_CHANCE_PLAYFUL or EMOTE_CHANCE) * (inst.GetActivity ~= nil and inst:GetActivity() or 1)
 				and curtime - (inst.sg.mem.prevemotetime or 0) > (playful and EMOTE_DELAY_PLAYFUL or EMOTE_DELAY) then
 				inst.sg.mem.prevemotetime = curtime
 				if inst.sg.mem.avoidingcombat then

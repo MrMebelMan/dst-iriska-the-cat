@@ -10,6 +10,7 @@ Multiplayer DST mod that adds Iriska, a cat. One Iriska per world, shared by all
 - `all_clients_require_mod = true`: the mod ships its own anim zip, so every client must download it.
 
 ## Layout
+- `README.md`: install steps for players (Windows, Linux, macOS).
 - `mod/`: the mod folder as the game loads it.
   - `modinfo.lua`, `modmain.lua` (assets, strings, adds `iriskaspawner` to the forest world).
   - `scripts/prefabs/iriska.lua`: adapted `MakeCritter` (critter_kitten): bank `iriska`, build `iriska_build`, tag `fedbyall` (anyone may feed her; `modmain.lua` adds Pet for players other than her leader, since the game offers it only to the leader), feeding sets the feeder as follower leader and queues the meowing cute emote; 10% of meals end in a Manure drop 20-60 s later (`POOP_*`), drawn at half size via a networked, saved flag added to `poop` in `modmain.lua`, knownlocation `home`. She sleeps (night or daytime nap) only without a leader or when the leader is settled: stayed within `SETTLE_RADIUS` for `SETTLE_TIME`, i.e. at base, not exploring.
@@ -19,6 +20,7 @@ Multiplayer DST mod that adds Iriska, a cat. One Iriska per world, shared by all
   - Rain: she counts as sheltered with a `shelter`-tagged entity (trees) within 2 units, as players do. Wet: no pouncing, naps or zoomies; complains (`hungry`) now and then; with an idle leader she sits under shelter within 7 units of them, otherwise sits still. Following an active leader still comes first.
   - Hiss (`hiss` state, `emote_combat` pre/loop/pst): at hounds, spiders, catcoons within 6 units that have a combat target and don't follow a player; 15 s cooldown.
   - Item batting picks `interact_active`, `interact_passive`, `emote_nuzzle`, `emote_combat2` or (diagonal facings) `emote_paw`, and nudges the item away (low `Launch`-style velocity) 12 frames in.
+  - Hunger (`GetActivity`: 1 above 50% food, down to 0.4 when starving): walk speed scales with it (min 0.5x), emote, pounce, item play and zoomies happen less, naps more; begging chance rises to 100% and its cooldown drops to 60 s.
   - Heat (daytime world temperature >= `HOT_TEMP` 55): she seeks shade like rain shelter (same `shelter` check), naps only in shade but more often (70%, 90 s cooldown), no hunting or zoomies.
   - Lightning (`ms_sendlightningstrike` within 20 units): wakes, runs 10 units away from the strike for 2.5 s, then hisses toward it.
   - `sanityaura` `SANITYAURA_SMALL_TINY` (about 80 sanity per day at her side, with distance falloff).

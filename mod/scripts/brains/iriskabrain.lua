@@ -109,7 +109,7 @@ local function Pounce(self)
     local prey = self.prey
     self.prey = nil
     if prey ~= nil and prey:IsValid() and not prey:IsInLimbo() and not self.inst.sg:HasStateTag("busy") then
-        self.nextpouncetime = GetTime() + POUNCE_COOLDOWN
+        self.nextpouncetime = GetTime() + POUNCE_COOLDOWN / self.inst:GetActivity()
         self.inst.sg:GoToState("playful", prey)
     else
         self.nextpouncetime = GetTime() + POUNCE_RETRY
@@ -121,7 +121,7 @@ local function FindItem(self)
         return false
     end
     if self.nextitemplaytime == nil then
-        self.nextitemplaytime = GetTime() + GetRandomMinMax(ITEM_PLAY_COOLDOWN_MIN, ITEM_PLAY_COOLDOWN_MAX)
+        self.nextitemplaytime = GetTime() + GetRandomMinMax(ITEM_PLAY_COOLDOWN_MIN, ITEM_PLAY_COOLDOWN_MAX) / self.inst:GetActivity()
     end
     if GetTime() < self.nextitemplaytime then
         return false
@@ -146,7 +146,7 @@ end
 local function PlayWithItem(self)
     local item = self.item
     self.item = nil
-    self.nextitemplaytime = GetTime() + GetRandomMinMax(ITEM_PLAY_COOLDOWN_MIN, ITEM_PLAY_COOLDOWN_MAX)
+    self.nextitemplaytime = GetTime() + GetRandomMinMax(ITEM_PLAY_COOLDOWN_MIN, ITEM_PLAY_COOLDOWN_MAX) / self.inst:GetActivity()
     if item ~= nil and item:IsValid() and not item:IsInLimbo() and not self.inst.sg:HasStateTag("busy") then
         self.inst.sg:GoToState("playwithitem", item)
     end

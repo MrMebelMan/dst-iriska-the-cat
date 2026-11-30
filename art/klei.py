@@ -216,12 +216,28 @@ class Element:
 
 
 @dataclass
+class AnimFrame(list):
+    bbox: tuple[float, float, float, float] = (0.0, 0.0, 0.0, 0.0)
+    events: list[int] = field(default_factory=list)
+
+    def __hash__(self):
+        return id(self)
+
+
+@dataclass
 class Anim:
     name: str
     facing: int
     bank: int
     framerate: float
-    frames: list[list[Element]]
+    frames: list[AnimFrame]
+
+
+@dataclass
+class AnimFile:
+    version: int
+    anims: list[Anim]
+    names: dict[int, str]
 
 
 FACINGS = {
@@ -232,10 +248,15 @@ FACINGS = {
 
 
 def read_anims(data: bytes) -> list[Anim]:
+    return read_anim_file(data).anims
+
+
+def read_anim_file(data: bytes) -> AnimFile:
     if data[:4] != b"ANIM":
         raise ValueError("not an anim file")
     r = Reader(data)
-    r.pos = 8
+    r.pos = 4
+    version = r.u32()
     r.u32(), r.u32(), r.u32()  # element, frame, event totals
     anims = []
     for _ in range(r.u32()):
@@ -245,14 +266,40 @@ def read_anims(data: bytes) -> list[Anim]:
         framerate = r.f32()
         frames = []
         for _ in range(r.u32()):
-            r.f32(4)  # frame bbox
-            for _ in range(r.u32()):
-                r.u32()  # event hash
-            elements = []
+            fr = AnimFrame()
+            fr.bbox = r.f32(4)
+            fr.events = [r.u32() for _ in range(r.u32())]
             for _ in range(r.u32()):
                 sym, frame, layer = r.u32(), r.u32(), r.u32()
                 matrix = r.f32(6)
-                elements.append(Element(sym, frame, layer, matrix, r.f32()))
-            frames.append(elements)
+                fr.append(Element(sym, frame, layer, matrix, r.f32()))
+            frames.append(fr)
         anims.append(Anim(name, facing, bank, framerate, frames))
-    return anims
+    names = {}
+    if not r.eof():
+        for _ in range(r.u32()):
+            h = r.u32()
+            names[h] = r.string()
+    return AnimFile(version, anims, names)
+
+
+def write_anim_file(af: AnimFile) -> bytes:
+    def string(s: str) -> bytes:
+        enc = s.encode()
+        return struct.pack("<I", len(enc)) + enc
+
+    frames = [fr for a in af.anims for fr in a.frames]
+    out = [b"ANIM", struct.pack("<I", af.version)]
+    out.append(struct.pack("<III", sum(len(fr) for fr in frames), len(frames), sum(len(fr.events) for fr in frames)))
+    out.append(struct.pack("<I", len(af.anims)))
+    for a in af.anims:
+        out += [string(a.name), struct.pack("<BIfI", a.facing, a.bank, a.framerate, len(a.frames))]
+        for fr in a.frames:
+            out.append(struct.pack("<4fI", *fr.bbox, len(fr.events)))
+            out += [struct.pack("<I", ev) for ev in fr.events]
+            out.append(struct.pack("<I", len(fr)))
+            out += [struct.pack("<III7f", e.symbol, e.frame, e.layer, *e.matrix, e.z) for e in fr]
+    if af.names:
+        out.append(struct.pack("<I", len(af.names)))
+        out += [struct.pack("<I", h) + string(n) for h, n in af.names.items()]
+    return b"".join(out)

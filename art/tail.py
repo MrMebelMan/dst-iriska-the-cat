@@ -4,16 +4,16 @@ from collections import deque
 
 import numpy as np
 from PIL import Image
-from scipy.ndimage import distance_transform_edt, map_coordinates
+from scipy.ndimage import binary_closing, distance_transform_edt, map_coordinates
 from scipy.spatial import cKDTree
-from skimage.morphology import binary_closing, disk, skeletonize
+from skimage.morphology import disk, skeletonize
 
 STEP = 0.5
 TANGENT_WINDOW = 41
 PATH_WINDOW = 31
 STILL_WINDOW = 7
 GAP_RADIUS = 5
-BASE_FADE = 0.15  # share of the tail at the base that fades in, so it blends into the body
+BASE_FADE = 0.07  # share of the tail at the base that fades in, so it blends into the body
 CURL_TURN = np.deg2rad(230)
 FRAME_RADIUS = 3
 FRAME_SIGMA = 1.5
@@ -125,7 +125,7 @@ def smooth_frames(lines: list[np.ndarray]) -> list[np.ndarray]:
 def close_gaps(rgba: np.ndarray) -> np.ndarray:
     """Fill notches narrower than GAP_RADIUS (inner side of tight curls) with the nearest fur colour."""
     solid = rgba[..., 3] > 128
-    closed = binary_closing(solid, disk(GAP_RADIUS))
+    closed = binary_closing(solid, structure=disk(GAP_RADIUS))
     holes = closed & ~solid
     if not holes.any():
         return rgba

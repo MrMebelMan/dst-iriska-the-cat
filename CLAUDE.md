@@ -5,6 +5,8 @@ Multiplayer DST mod that adds Iriska, a cat. One Iriska per world, shared by all
 ## Decisions
 - Single shared cat per world, not a per-player critter.
 - Art: start from the game's Kittington critter art (bank `kittington`, build `kittington_build`); later replace the build with art drawn from photos of the real cat via the OpenAI image API (`art/`). Only the build (body-part images) changes; Kittington's animations are reused.
+- Diet: like Kittington (omnivore, favourite food Fish Sticks, critter hunger via `perishable`).
+- Obtaining: she is already there. One Iriska per world, spawned near the spawn portal on world start, or on load of an existing world that has none yet.
 - `all_clients_require_mod = true`: the mod ships its own anim zip, so every client must download it.
 
 ## Layout

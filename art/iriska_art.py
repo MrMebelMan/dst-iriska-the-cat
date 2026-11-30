@@ -2,6 +2,7 @@
 
 import argparse
 import base64
+import bisect
 import html
 import io
 import mimetypes
@@ -23,7 +24,13 @@ PROMPT = ROOT / "prompt.txt"
 MOD_ANIM = ROOT.parent / "mod" / "anim"
 
 SRC_BUILD = "kittington_build.zip"
-PREVIEW_ANIMS = ("kittington_basic.zip", [("idle_loop", 0), ("walk_loop", 3), ("sleep_loop", 0)])
+PREVIEW_ANIMS = [
+    ("kittington_basic.zip", ["idle_loop", "walk_loop", "sleep_loop"]),
+    ("kittington_emotes.zip", ["emote_stretch"]),
+]
+RECOLOUR_FROM = "body"
+RECOLOUR_WINDOW = 200
+LUT_SMOOTH = 12
 NEW_BUILD_NAME = "iriska_build"
 DEFAULT_GAME = Path.home() / ".local/share/Steam/steamapps/common/Don't Starve Together"
 CANVAS = 1024
@@ -112,11 +119,10 @@ def assemble_atlas(build, atlas: Image.Image) -> tuple[Image.Image, int]:
     return out, n
 
 
-def render(build, atlas, elements, size=420) -> Image.Image:
-    """Compose one anim frame; first element is drawn on top."""
-    out = Image.new("RGBA", (size, size))
+def render(build, atlas, elements, cache, size=420) -> Image.Image:
+    """Compose one anim frame on white; first element is drawn on top. `cache` holds cut parts for this atlas."""
+    out = Image.new("RGBA", (size, size), "white")
     cx, cy = size / 2, size * 0.8
-    cache = {}
     for e in reversed(elements):
         f = build.frame_at(e.symbol, e.frame)
         if f is None:
@@ -224,22 +230,79 @@ def cmd_generate(args):
         (dst.parent / f"{dst.stem}.raw.png").write_bytes(png_bytes(out))
 
 
+def luminance_lut(build, atlas, symbol: str) -> list[tuple[int, int, int]]:
+    """Map Kittington luminance to Iriska colour by matching quantiles over a symbol's generated frames."""
+    lo, hi = [], []
+    for sym, f, rel in frames(build):
+        if sym != symbol or not (NEW_PARTS / rel).exists():
+            continue
+        orig = cut_part(atlas, f)
+        new = fit_to(Image.open(NEW_PARTS / rel).convert("RGBA"), orig)
+        lums = orig.convert("L").get_flattened_data()
+        lo += [lum for lum, px in zip(lums, orig.get_flattened_data(), strict=True) if px[3] > 200]
+        hi += [px[:3] for px in new.get_flattened_data() if px[3] > 200]
+    if not lo or not hi:
+        sys.exit(f"no generated '{symbol}' parts to take colours from")
+    lo.sort()
+    hi.sort(key=lambda c: 0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2])
+    lut = []
+    for v in range(256):
+        q = bisect.bisect_right(lo, v) / len(lo)
+        i = min(int(q * len(hi)), len(hi) - 1)
+        win = hi[max(0, i - RECOLOUR_WINDOW) : i + RECOLOUR_WINDOW + 1]
+        lut.append(tuple(sum(c[k] for c in win) / len(win) for k in range(3)))
+    return [
+        tuple(
+            round(
+                sum(c[k] for c in lut[max(0, v - LUT_SMOOTH) : v + LUT_SMOOTH + 1])
+                / len(lut[max(0, v - LUT_SMOOTH) : v + LUT_SMOOTH + 1])
+            )
+            for k in range(3)
+        )
+        for v in range(256)
+    ]
+
+
+def cmd_recolour(args):
+    _, build, atlas = load_build(args)
+    lut = luminance_lut(build, atlas, args.source)
+    wanted = set(args.symbols.split(","))
+    n = 0
+    for sym, f, rel in frames(build):
+        dst = NEW_PARTS / rel
+        if sym not in wanted or (dst.exists() and not args.force):
+            continue
+        orig = cut_part(atlas, f)
+        lum = orig.convert("L")
+        rgb = [lum.point([c[k] for c in lut]) for k in range(3)]
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        Image.merge("RGBA", (*rgb, orig.getchannel("A"))).save(dst)
+        n += 1
+    print(f"recoloured {n} parts using '{args.source}' colours")
+
+
 def cmd_preview(args):
     _, build, atlas = load_build(args)
     new_atlas, n = assemble_atlas(build, atlas)
     out = WORK / "preview"
     out.mkdir(parents=True, exist_ok=True)
-    anim_zip, picks = PREVIEW_ANIMS
-    anims = klei.read_anims(zipfile.ZipFile(game_anim_dir(args) / anim_zip).read("anim.bin"))
     rows = []
-    for name, frame in picks:
-        for a in (a for a in anims if a.name == name):
-            label = f"{name} {klei.FACINGS.get(a.facing, a.facing)} #{frame}"
-            fname = f"{name}-{a.facing}-{frame}"
-            els = a.frames[min(frame, len(a.frames) - 1)]
-            render(build, atlas, els).save(out / f"{fname}-orig.png")
-            render(build, new_atlas, els).save(out / f"{fname}-new.png")
-            rows.append((label, f"preview/{fname}-orig.png", f"preview/{fname}-new.png"))
+    caches = {"orig": {}, "new": {}}
+    for anim_zip, names in PREVIEW_ANIMS:
+        anims = klei.read_anims(zipfile.ZipFile(game_anim_dir(args) / anim_zip).read("anim.bin"))
+        for a in (a for a in anims if a.name in names):
+            fname = f"{a.name}-{a.facing}"
+            for key, at in (("orig", atlas), ("new", new_atlas)):
+                imgs = [render(build, at, els, caches[key]) for els in a.frames]
+                imgs[0].save(
+                    out / f"{fname}-{key}.webp",
+                    save_all=True,
+                    append_images=imgs[1:],
+                    duration=round(1000 / a.framerate),
+                    loop=0,
+                )
+            label = f"{a.name} {klei.FACINGS.get(a.facing, a.facing)}"
+            rows.append((label, f"preview/{fname}-orig.webp", f"preview/{fname}-new.webp"))
     parts = []
     for sym, f, rel in frames(build):
         stem = f"{sym}-{f.framenum}"
@@ -280,7 +343,7 @@ img{{max-width:420px;background:repeating-conic-gradient(#ccc 0 25%,#fff 0 50%) 
 <p>{n} generated parts applied. Left: Kittington, right: Iriska as the game will draw it
 (clipped to the original part outline).
 Part cards also show the raw API output; faded cards have no generated part yet.</p>
-<h2>Poses</h2><div class=grid>{comp}</div>
+<h2>Animations</h2><div class=grid>{comp}</div>
 <h2>Parts</h2><div class=grid>{cells}</div>
 </body></html>"""
 
@@ -309,6 +372,13 @@ def main():
     g.add_argument("--force", action="store_true", help="regenerate parts that already exist")
     g.add_argument("--dry-run", action="store_true", help="list the calls without making them")
     g.set_defaults(fn=cmd_generate)
+    r = sub.add_parser("recolour", help="recolour Kittington parts with colours from generated parts (no API)")
+    r.add_argument(
+        "--symbols", required=True, help="comma-separated symbol names, e.g. catcoon_tail,catcoon_tail_flick"
+    )
+    r.add_argument("--source", default=RECOLOUR_FROM, help="symbol whose generated frames supply the colours")
+    r.add_argument("--force", action="store_true", help="overwrite parts that already exist")
+    r.set_defaults(fn=cmd_recolour)
     sub.add_parser("preview", help="write work/preview.html").set_defaults(fn=cmd_preview)
     sub.add_parser("build", help=f"write mod/anim/{NEW_BUILD_NAME}.zip").set_defaults(fn=cmd_build)
     args = p.parse_args()

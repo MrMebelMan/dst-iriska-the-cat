@@ -62,8 +62,8 @@ SYMBOL_SCALE = {
     "head": 0.85,
     "nose": 1.2,
     "ear": 0.75,
-    "catcoon_tail": 1.2,
-    "catcoon_tail_flick": 1.2,
+    "catcoon_tail": 1.0,
+    "catcoon_tail_flick": 1.0,
 }  # around each part's anchor
 FACE_SYMBOLS = (
     "eye",

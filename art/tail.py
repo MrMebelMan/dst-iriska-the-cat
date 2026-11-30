@@ -4,7 +4,7 @@ from collections import deque
 
 import numpy as np
 from PIL import Image
-from scipy.ndimage import binary_closing, distance_transform_edt, map_coordinates
+from scipy.ndimage import binary_closing, distance_transform_edt, gaussian_filter1d, map_coordinates
 from scipy.spatial import cKDTree
 from skimage.morphology import disk, skeletonize
 
@@ -18,18 +18,37 @@ CURL_TURN = np.deg2rad(230)
 FRAME_RADIUS = 3
 FRAME_SIGMA = 1.5
 FIXED_PART = 0.6  # share of the tail (from the base) whose bands stay at a fixed distance from the base
+DESTRIPE = 0.75  # how much of the strip's ring pattern (column brightness swings) to flatten
+DESTRIPE_SIGMA = 0.12  # brightness trend kept, as a share of the strip length
+TIP_DARK = (0.8, 0.6)  # darkening starts at this share of the length and reaches this factor at the tip
+TAPER = (0.35, 0.7)  # narrowing starts at this share of the length and reaches this width at the tip
 
 
 def strip_profile(strip: Image.Image):
     """Crop to the drawing; return RGBA array plus per-column centre row and half height."""
     strip = strip.crop(strip.getchannel("A").point(lambda a: 255 if a > 32 else 0).getbbox())
-    rgba = np.asarray(strip, dtype=np.float32)
+    rgba = np.asarray(strip, dtype=np.float32).copy()
     alpha = rgba[..., 3] > 32
+    rgba[..., :3] *= _shade(rgba, alpha)[None, :, None]
     rows = np.arange(alpha.shape[0])[:, None]
     has = alpha.any(axis=0)
     top = np.where(has, np.where(alpha, rows, alpha.shape[0]).min(axis=0), 0)
     bot = np.where(has, np.where(alpha, rows, -1).max(axis=0), 0)
     return rgba, (top + bot) / 2, np.maximum((bot - top) / 2, 0)
+
+
+def _shade(rgba: np.ndarray, alpha: np.ndarray) -> np.ndarray:
+    """Per-column brightness factor: flattens ring bands toward a smooth trend and darkens the tip."""
+    w = rgba.shape[1]
+    lum = rgba[..., :3].mean(axis=2)
+    count = alpha.sum(axis=0)
+    mean = np.where(count > 0, (lum * alpha).sum(axis=0) / np.maximum(count, 1), np.nan)
+    cols = np.arange(w)
+    mean = np.interp(cols, cols[count > 0], mean[count > 0])
+    trend = gaussian_filter1d(mean, DESTRIPE_SIGMA * w, mode="nearest")
+    factor = (trend / np.maximum(mean, 1)) ** DESTRIPE
+    t = np.clip((cols / (w - 1) - TIP_DARK[0]) / (1 - TIP_DARK[0]), 0, 1)
+    return factor * (1 - (1 - TIP_DARK[1]) * t * t)
 
 
 def _skeleton_path(mask: np.ndarray, pivot) -> np.ndarray:
@@ -148,7 +167,8 @@ def skin(line: np.ndarray, strip, puff: float, ref_len: float):
     u1 = (sw - 1) * s1 / ref_len
     sx = np.where(arc <= s1, arc * (sw - 1) / ref_len, u1 + (arc - s1) * (sw - 1 - u1) / max(length - s1, 1e-6))
     du = np.gradient(sx) / STEP
-    hw = np.interp(sx, np.arange(sw), half) / sw * ref_len * puff
+    taper = np.interp(sx / (sw - 1), [0, TAPER[0], 1], [1, 1, TAPER[1]])
+    hw = np.interp(sx, np.arange(sw), half) / sw * ref_len * puff * taper
     k = min(TANGENT_WINDOW, len(line) // 2 * 2 - 1)
     padded = np.pad(line, ((k // 2, k // 2), (0, 0)), mode="edge")
     line = np.stack([np.convolve(padded[:, i], np.ones(k) / k, mode="valid") for i in (0, 1)], axis=1)

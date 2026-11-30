@@ -44,12 +44,16 @@ FREE_FILL = 0.55
 CORE_ALPHA = 200
 SYMBOL_SCALE = {
     "head": 0.85,
-    "nose": 1.4,
+    "nose": 1.2,
     "ear": 0.75,
     "catcoon_tail": 1.2,
     "catcoon_tail_flick": 1.2,
 }  # around each part's anchor
+FRAME_SHIFT = {("nose", 1): (-15.0, -3.0), ("nose", 4): (-15.0, -3.0)}  # side noses sat on Kittington's long snout
 TAIL_SYMBOLS = ("catcoon_tail", "catcoon_tail_flick")
+TAIL_ANIMATED = {
+    "catcoon_tail_flick"
+}  # frame-by-frame swish: fixed length, smoothed across frames; catcoon_tail (sleep curl) keeps its own shape
 TAIL_STRIP = WORK / "iriska" / "tail_strip.png"
 TAIL_PROMPT = ROOT / "tail_prompt.txt"
 STRIP_SIZE = (1536, 1024)
@@ -107,9 +111,10 @@ def reshape(build, atlas_size):
     for h, fs in out.symbols.items():
         s = SYMBOL_SCALE.get(out.names.get(h), 1.0)
         for f in fs:
-            f.bbox = tuple(c * s for c in f.bbox)
+            dx, dy = FRAME_SHIFT.get((out.names.get(h), f.framenum), (0.0, 0.0))
+            f.bbox = (f.bbox[0] * s + dx, f.bbox[1] * s + dy, f.bbox[2] * s, f.bbox[3] * s)
             for v in f.verts:
-                v.x, v.y = v.x * s, v.y * s
+                v.x, v.y = v.x * s + dx, v.y * s + dy
     return out
 
 
@@ -303,35 +308,36 @@ def cmd_tail(args):
         sys.exit("run tail-strip first")
     _, build, atlas = load_build(args)
     prof = tail.strip_profile(Image.open(TAIL_STRIP).convert("RGBA"))
-    lines, ref = {}, {}
+    lines = {}
     for symbol in TAIL_SYMBOLS:
         fs = sorted(build.symbols[klei.strhash(symbol)], key=lambda f: f.framenum)
         raw = []
         for f in fs:
             part = cut_part(atlas, f)
-            raw.append(tail.part_centreline(part, (part.width / 2 - f.bbox[0], part.height / 2 - f.bbox[1])))
-        ref[symbol] = float(np.median([tail.STEP * (len(ln) - 1) for ln in raw if len(ln) >= 4]))
-        fixed = [tail.fixed_length(ln, ref[symbol]) if len(ln) >= 4 else ln for ln in raw]
-        ok = [i for i, ln in enumerate(fixed) if len(ln) >= 4]
-        for i, ln in zip(ok, tail.smooth_frames([fixed[i] for i in ok]), strict=True):
-            fixed[i] = ln
-        for f, ln in zip(fs, fixed, strict=True):
-            lines[Path(symbol) / f"{symbol}-{f.framenum}.png"] = (f, symbol, ln)
+            origin = np.array((f.bbox[0] - part.width / 2, f.bbox[1] - part.height / 2))
+            ln = tail.part_centreline(part, -origin, symbol in TAIL_ANIMATED)
+            raw.append(ln + origin if len(ln) else ln)
+        lines[symbol] = (fs, raw)
+    ref_len = float(np.median([tail.STEP * (len(ln) - 1) for ln in lines["catcoon_tail_flick"][1] if len(ln) >= 4]))
     n = 0
-    for rel, (f, symbol, line) in lines.items():
-        w, h = part_size(f)
-        bx, by = f.bbox[0], f.bbox[1]
-        res = tail.skin(line, prof, args.puff, ref[symbol])
-        if res is None:
-            print(f"  no centreline for {rel}, left as is")
-            continue
-        img, (ox, oy) = res
-        x0, y0 = bx - w / 2 + ox, by - h / 2 + oy
-        info = PngInfo()
-        info.add_text("local_rect", f"{x0},{y0},{x0 + img.width},{y0 + img.height}")
-        (NEW_PARTS / rel).parent.mkdir(parents=True, exist_ok=True)
-        img.save(NEW_PARTS / rel, pnginfo=info)
-        n += 1
+    for symbol, (fs, raw) in lines.items():
+        if symbol in TAIL_ANIMATED:
+            ok = [i for i, ln in enumerate(raw) if len(ln) >= 4]
+            fixed = [tail.fixed_length(raw[i], ref_len) for i in ok]
+            for i, ln in zip(ok, tail.smooth_frames(fixed), strict=True):
+                raw[i] = ln
+        for f, line in zip(fs, raw, strict=True):
+            rel = Path(symbol) / f"{symbol}-{f.framenum}.png"
+            res = tail.skin(line, prof, args.puff, ref_len)
+            if res is None:
+                print(f"  no centreline for {rel}, left as is")
+                continue
+            img, (x0, y0) = res
+            info = PngInfo()
+            info.add_text("local_rect", f"{x0},{y0},{x0 + img.width},{y0 + img.height}")
+            (NEW_PARTS / rel).parent.mkdir(parents=True, exist_ok=True)
+            img.save(NEW_PARTS / rel, pnginfo=info)
+            n += 1
     print(f"bent the tail strip onto {n} frames")
 
 

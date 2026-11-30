@@ -10,7 +10,10 @@ from skimage.morphology import skeletonize
 
 STEP = 0.5
 TANGENT_WINDOW = 41
-PATH_WINDOW = 15
+PATH_WINDOW = 31
+STILL_WINDOW = 7
+FRAME_RADIUS = 3
+FRAME_SIGMA = 1.5
 FIXED_PART = 0.6  # share of the tail (from the base) whose bands stay at a fixed distance from the base
 
 
@@ -56,12 +59,12 @@ def _skeleton_path(mask: np.ndarray, pivot) -> np.ndarray:
     return np.array(path[::-1], dtype=np.float64)
 
 
-def centreline(mask: np.ndarray, pivot) -> np.ndarray:
+def centreline(mask: np.ndarray, pivot, window: int = PATH_WINDOW) -> np.ndarray:
     """Ordered (x, y) points from the base (nearest the pivot) to the tip, resampled every STEP px."""
     path = _skeleton_path(mask, pivot)
     if len(path) < 4:
         return path
-    k = min(PATH_WINDOW, len(path) // 2 * 2 - 1)
+    k = min(window, len(path) // 2 * 2 - 1)
     pad = np.pad(path, ((k // 2, k // 2), (0, 0)), mode="edge")
     path = np.stack([np.convolve(pad[:, i], np.ones(k) / k, mode="valid") for i in (0, 1)], axis=1)
     edt = distance_transform_edt(mask)
@@ -78,8 +81,9 @@ def centreline(mask: np.ndarray, pivot) -> np.ndarray:
     return np.stack([np.interp(s, cum, path[:, 0]), np.interp(s, cum, path[:, 1])], axis=1)
 
 
-def part_centreline(part: Image.Image, pivot) -> np.ndarray:
-    return centreline(np.asarray(part.getchannel("A")) > 128, np.asarray(pivot, dtype=np.float64))
+def part_centreline(part: Image.Image, pivot, animated: bool = True) -> np.ndarray:
+    mask = np.asarray(part.getchannel("A")) > 128
+    return centreline(mask, np.asarray(pivot, dtype=np.float64), PATH_WINDOW if animated else STILL_WINDOW)
 
 
 def fixed_length(line: np.ndarray, length: float) -> np.ndarray:
@@ -94,12 +98,12 @@ def fixed_length(line: np.ndarray, length: float) -> np.ndarray:
 
 
 def smooth_frames(lines: list[np.ndarray]) -> list[np.ndarray]:
-    """Average each centreline with its neighbours in frame order (weights 1-2-1) to remove trace wobble."""
-    out = []
-    for i, ln in enumerate(lines):
-        prev, nxt = lines[max(i - 1, 0)], lines[min(i + 1, len(lines) - 1)]
-        out.append((prev + 2 * ln + nxt) / 4)
-    return out
+    """Gaussian-average each centreline with its neighbours in frame order, wrapping around (the anims loop)."""
+    offsets = np.arange(-FRAME_RADIUS, FRAME_RADIUS + 1)
+    weights = np.exp(-0.5 * (offsets / FRAME_SIGMA) ** 2)
+    weights /= weights.sum()
+    n = len(lines)
+    return [sum(w * lines[(i + o) % n] for o, w in zip(offsets, weights, strict=True)) for i in range(n)]
 
 
 def skin(line: np.ndarray, strip, puff: float, ref_len: float):

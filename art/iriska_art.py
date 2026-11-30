@@ -6,6 +6,7 @@ import bisect
 import copy
 import html
 import io
+import math
 import mimetypes
 import os
 import shutil
@@ -35,6 +36,8 @@ RECOLOUR_FROM = "body"
 RECOLOUR_WINDOW = 200
 LUT_SMOOTH = 12
 NEW_BUILD_NAME = "iriska_build"
+NEW_BANK = "iriska"
+EAR_FOLLOW_HEAD = {"sleep_pre", "sleep_loop", "sleep_pst"}  # Iriska keeps her ears upright when she sleeps
 DEFAULT_GAME = Path.home() / ".local/share/Steam/steamapps/common/Don't Starve Together"
 CANVAS = 1024
 FILL = 0.8
@@ -577,6 +580,34 @@ def cmd_copy_frame(args):
     print(f"{args.dst} now draws {args.src}")
 
 
+def iriska_anims(args, anim_zip: str) -> klei.AnimFile:
+    """Kittington's animations under the `iriska` bank, with ears following the head in EAR_FOLLOW_HEAD anims."""
+    af = klei.read_anim_file(zipfile.ZipFile(game_anim_dir(args) / anim_zip).read("anim.bin"))
+    bank = klei.strhash(NEW_BANK)
+    af.names[bank] = NEW_BANK
+    head, ear = klei.strhash("head"), klei.strhash("ear")
+    for a in af.anims:
+        a.bank = bank
+        if a.name not in EAR_FOLLOW_HEAD:
+            continue
+        for fr in a.frames:
+            h = next((e for e in fr if e.symbol == head), None)
+            if h is None:
+                continue
+            up = math.atan2(h.matrix[3], h.matrix[2])
+            for e in fr:
+                if e.symbol == ear:
+                    e.matrix = rotate_matrix(e.matrix, up - math.atan2(e.matrix[3], e.matrix[2]))
+    return af
+
+
+def rotate_matrix(m, angle: float):
+    """Rotate an element's 2x2 part (a, b, c, d) by `angle` around its own anchor."""
+    a, b, c, d, tx, ty = m
+    cs, sn = math.cos(angle), math.sin(angle)
+    return (cs * a - sn * b, sn * a + cs * b, cs * c - sn * d, sn * c + cs * d, tx, ty)
+
+
 def cmd_preview(args):
     _, build, atlas = load_build(args)
     new_build, new_atlas, n = assemble(build, atlas)
@@ -585,11 +616,14 @@ def cmd_preview(args):
     rows = []
     caches = {"orig": {}, "new": {}}
     for anim_zip in PREVIEW_ANIMS:
-        anims = klei.read_anims(zipfile.ZipFile(game_anim_dir(args) / anim_zip).read("anim.bin"))
-        for a in (a for a in anims if len(a.frames) > 4):
+        orig_anims = klei.read_anims(zipfile.ZipFile(game_anim_dir(args) / anim_zip).read("anim.bin"))
+        new_anims = iriska_anims(args, anim_zip).anims
+        for a, na in zip(orig_anims, new_anims, strict=True):
+            if len(a.frames) <= 4:
+                continue
             fname = f"{a.name}-{a.facing}"
-            for key, bd, at in (("orig", build, atlas), ("new", new_build, new_atlas)):
-                imgs = [render(bd, at, els, caches[key]) for els in a.frames]
+            for key, bd, at, an in (("orig", build, atlas, a), ("new", new_build, new_atlas, na)):
+                imgs = [render(bd, at, els, caches[key]) for els in an.frames]
                 imgs[0].save(
                     out / f"{fname}-{key}.webp",
                     save_all=True,
@@ -654,6 +688,11 @@ def cmd_build(args):
         z.writestr("build.bin", klei.write_build(new_build))
         for name, img in zip(new_build.atlases, atlases, strict=False):
             z.writestr(name, klei.write_ktex(img))
+    for anim_zip in PREVIEW_ANIMS:
+        out = MOD_ANIM / anim_zip.replace("kittington", NEW_BANK)
+        with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
+            z.writestr("anim.bin", klei.write_anim_file(iriska_anims(args, anim_zip)))
+        print(f"wrote {out}")
     print(f"{n} generated parts applied; wrote {dst}")
 
 

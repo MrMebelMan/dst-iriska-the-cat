@@ -34,6 +34,10 @@ uv run python iriska_art.py generate --symbols head --limit 1   # needs OPENAI_A
 uv run python iriska_art.py recolour --symbols catcoon_tail,catcoon_tail_flick   # no API: Kittington frames recoloured with colours learned from generated body frames
 uv run python iriska_art.py tail-strip              # 1 API call: one straight Iriska tail -> work/iriska/tail_strip.png (prompt: tail_prompt.txt)
 uv run python iriska_art.py tail                    # no API: bend the strip along every Kittington tail frame (--puff for thickness)
+uv run python iriska_art.py copy-frame nose-7 nose-0   # neutral "w" mouth instead of Kittington's frowning default mouth
+uv run python iriska_art.py generate --symbols eye --frames 0,4 --variant lidded   # variant set from prompts/variants/lidded.txt -> work/iriska/variants/lidded/
+uv run python iriska_art.py variants                # work/variants.html: idle front/side for current + each variant
+uv run python iriska_art.py use-variant lidded      # copy a variant's parts into work/iriska/parts
 uv run python iriska_art.py blank --symbols mask        # part not drawn at all (Kittington's catcoon bandit mask; Iriska has none)
 uv run python iriska_art.py preview                 # work/preview.html: animations (animated WebP) + every part, Kittington vs Iriska
 uv run python iriska_art.py build                   # ../mod/anim/iriska_build.zip

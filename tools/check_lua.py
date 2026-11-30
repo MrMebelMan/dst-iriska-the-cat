@@ -30,6 +30,8 @@ GAME_GLOBALS = {
 # mod environment of modmain.lua (scripts/mods.lua CreateEnvironment + modutil.lua)
 MODENV_GLOBALS = {"AddComponentAction", "AddPrefabPostInit", "Asset", "GLOBAL", "pairs", "table"}
 MODMAIN_SETS = {"Assets", "PrefabFiles"}
+# modinfo environment (modindex.lua InitializeModInfo)
+MODINFO_GETS = {"folder_name"}
 MODINFO_SETS = {
     "all_clients_require_mod", "api_version", "author", "client_only_mod", "description", "dst_compatible",
     "icon", "icon_atlas", "name", "server_filter_tags", "version",
@@ -48,7 +50,7 @@ def luac() -> str:
 def rules(path: Path) -> tuple[set[str], set[str]]:
     rel = path.relative_to(MOD).as_posix()
     if rel == "modinfo.lua":
-        return set(), MODINFO_SETS
+        return MODINFO_GETS | MODINFO_SETS, MODINFO_SETS
     if rel == "modmain.lua":
         return MODENV_GLOBALS, MODMAIN_SETS
     return GAME_GLOBALS, set()

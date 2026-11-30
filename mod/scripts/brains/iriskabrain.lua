@@ -19,6 +19,12 @@ local POUNCE_OWNER_DIST = 10
 local PREY_ONEOF_TAGS = {"butterfly", "bird"}
 local PREY_CANT_TAGS = {"INLIMBO"}
 
+local ITEM_FIND_DIST = 6
+local ITEM_REACH = 1.5
+local ITEM_PLAY_COOLDOWN_MIN, ITEM_PLAY_COOLDOWN_MAX = 40, 120
+local ITEM_MUST_TAGS = {"_inventoryitem"}
+local ITEM_CANT_TAGS = {"INLIMBO", "NOCLICK", "FX", "fire", "smolder", "heavy", "trap"}
+
 local TARGET_FOLLOW_DIST = 4
 local MAX_FOLLOW_DIST = 4.5
 
@@ -85,6 +91,42 @@ local function Pounce(self)
         self.inst.sg:GoToState("playful", prey)
     else
         self.nextpouncetime = GetTime() + POUNCE_RETRY
+    end
+end
+
+local function FindItem(self)
+    if self.inst.sg:HasStateTag("busy") then
+        return false
+    end
+    if self.nextitemplaytime == nil then
+        self.nextitemplaytime = GetTime() + GetRandomMinMax(ITEM_PLAY_COOLDOWN_MIN, ITEM_PLAY_COOLDOWN_MAX)
+    end
+    if GetTime() < self.nextitemplaytime then
+        return false
+    end
+    if self.item == nil or not self.item:IsValid() or self.item:IsInLimbo() then
+        local owner = GetOwner(self.inst)
+        self.item = FindEntity(self.inst, ITEM_FIND_DIST, function(item)
+            return owner == nil or item:IsNear(owner, ROAM_WANDER_DIST)
+        end, ITEM_MUST_TAGS, ITEM_CANT_TAGS)
+        if self.item == nil then
+            self.nextitemplaytime = GetTime() + ITEM_PLAY_COOLDOWN_MIN / 4
+            return false
+        end
+    end
+    return true
+end
+
+local function GetItemPos(self)
+    return self.item ~= nil and self.item:IsValid() and not self.item:IsInLimbo() and self.item:GetPosition() or nil
+end
+
+local function PlayWithItem(self)
+    local item = self.item
+    self.item = nil
+    self.nextitemplaytime = GetTime() + GetRandomMinMax(ITEM_PLAY_COOLDOWN_MIN, ITEM_PLAY_COOLDOWN_MAX)
+    if item ~= nil and item:IsValid() and not item:IsInLimbo() and not self.inst.sg:HasStateTag("busy") then
+        self.inst.sg:GoToState("playwithitem", item)
     end
 end
 
@@ -295,6 +337,11 @@ function IriskaBrain:OnStart()
                 Follow(self.inst, function() return GetOwner(self.inst) end, 0, ROAM_TARGET_DIST, ROAM_WANDER_DIST),
                 WhileNode(function() return WantsAffection(self) end, "Affection",
                     DoAction(self.inst, LoveOwner)),
+                WhileNode(function() return OwnerIsIdle(self) and FindItem(self) end, "Play With Item",
+                    PriorityNode{
+                        Leash(self.inst, function() return GetItemPos(self) end, ITEM_REACH, ITEM_REACH),
+                        ActionNode(function() PlayWithItem(self) end),
+                    }),
                 WhileNode(function() return OwnerIsIdle(self) end, "Roam Near Owner",
                     Wander(self.inst, GetOwnerPos, ROAM_WANDER_DIST)),
                 FailIfRunningDecorator(FaceEntity(self.inst, GetOwner, KeepFaceTargetFn)),
@@ -306,6 +353,11 @@ function IriskaBrain:OnStart()
             PriorityNode{
                 Leash(self.inst, function() return GetPreyPos(self) end, POUNCE_REACH, POUNCE_REACH, true),
                 ActionNode(function() Pounce(self) end),
+            }),
+        WhileNode(function() return FindItem(self) end, "Play With Item",
+            PriorityNode{
+                Leash(self.inst, function() return GetItemPos(self) end, ITEM_REACH, ITEM_REACH),
+                ActionNode(function() PlayWithItem(self) end),
             }),
         Wander(self.inst, function() return self.inst.components.knownlocations:GetLocation("home") end, WANDER_HOME_DIST),
     }, .25)

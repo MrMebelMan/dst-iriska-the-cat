@@ -13,6 +13,7 @@ local EMOTE_CHANCE = 0.25
 local EMOTE_CHANCE_PLAYFUL = 0.35
 local EMOTE_DELAY = 15
 local EMOTE_DELAY_PLAYFUL = 10
+local PAW_EMOTE_CHANCE = 0.3
 
 local actionhandlers =
 {
@@ -59,6 +60,20 @@ local emotes =
 		},
 	},
 }
+
+-- emote_paw is only drawn for the diagonal facings
+local function FacesDiagonal(inst)
+	inst.AnimState:MakeFacingDirty()
+	local facing = inst.AnimState:GetCurrentFacing()
+	return facing >= FACING_UPRIGHT and facing <= FACING_DOWNLEFT
+end
+
+-- three-part emote (<name>_pre/_loop/_pst); ends on animqueueover
+local function PlayEmoteSequence(inst, name)
+	inst.AnimState:PlayAnimation(name.."_pre")
+	inst.AnimState:PushAnimation(name.."_loop", false)
+	inst.AnimState:PushAnimation(name.."_pst", false)
+end
 
 local function PlayIdle(inst)
 	inst.AnimState:PlayAnimation("idle_loop")
@@ -109,7 +124,11 @@ table.insert(states, State{
 				if inst.sg.mem.avoidingcombat then
 					inst.sg:GoToState("combat_pre")
 				else
-					inst.sg:GoToState("emote_"..math.random(#emotes))
+					if math.random() < PAW_EMOTE_CHANCE and FacesDiagonal(inst) then
+						inst.sg:GoToState("emote_paw")
+					else
+						inst.sg:GoToState("emote_"..math.random(#emotes))
+					end
 					local leader = inst.components.follower and inst.components.follower:GetLeader()
 					if leader then
 						leader:PushEvent("critter_doemote", { critter = inst })
@@ -135,10 +154,84 @@ SGCritterStates.AddEmote(states, "cute",
 		{
 			TimeEvent(7*FRAMES, function(inst) inst.SoundEmitter:PlaySound(SOUND_MEOW) end),
 		})
-SGCritterStates.AddPetEmote(states,
+table.insert(states, State{
+	name = "emote_paw",
+	tags = {"busy"},
+
+	onenter = function(inst)
+		PlayEmoteSequence(inst, "emote_paw")
+	end,
+
+	events =
+	{
+		EventHandler("animqueueover", function(inst)
+			if inst.AnimState:AnimDone() then
+				inst.sg:GoToState("idle")
+			end
+		end),
+	},
+})
+
+-- SGCritterStates.AddPetEmote with a random petting anim
+table.insert(states, State{
+	name = "emote_pet",
+	tags = {"busy"},
+
+	onenter = function(inst)
+		if inst.components.locomotor ~= nil then
+			inst.components.locomotor:StopMoving()
+		end
+		if math.random() < 0.5 then
+			inst.AnimState:PlayAnimation("emote_pet")
+		else
+			PlayEmoteSequence(inst, "emote_combat2")
+		end
+	end,
+
+	timeline =
 	{
 		TimeEvent(9*FRAMES, function(inst) inst.SoundEmitter:PlaySound(SOUND_MURR) end),
-	})
+	},
+
+	events =
+	{
+		EventHandler("animqueueover", function(inst)
+			if inst.AnimState:AnimDone() then
+				inst:PushEvent("critter_onpet")
+				inst.sg:GoToState("idle")
+			end
+		end),
+	},
+})
+
+-- batting at an item lying on the ground
+table.insert(states, State{
+	name = "playwithitem",
+	tags = {"busy", "canrotate"},
+
+	onenter = function(inst, item)
+		if inst.components.locomotor ~= nil then
+			inst.components.locomotor:StopMoving()
+		end
+		if item ~= nil and item:IsValid() then
+			inst:ForceFacePoint(item:GetPosition())
+		end
+		if FacesDiagonal(inst) and math.random() < 0.5 then
+			PlayEmoteSequence(inst, "emote_paw")
+		else
+			inst.AnimState:PlayAnimation(math.random() < 0.5 and "interact_active" or "interact_passive")
+		end
+	end,
+
+	events =
+	{
+		EventHandler("animqueueover", function(inst)
+			if inst.AnimState:AnimDone() then
+				inst.sg:GoToState("idle")
+			end
+		end),
+	},
+})
 SGCritterStates.AddCombatEmote(states,
 		{
 			loop =

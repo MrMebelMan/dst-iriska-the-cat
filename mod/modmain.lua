@@ -54,6 +54,44 @@ local DESCRIBE_RU = {
     WANDA = "Она дремлет на одном месте целую вечность. Везёт же.",
 }
 
+-- shared mood lines, keyed by the prefab's GetStatus; each character's DESCRIBE line is the GENERIC one
+local STATUS = {
+    SLEEPING = "Fast asleep. Do not disturb the loaf.",
+    HUNGRY = "She's staring at my pockets. Pointedly.",
+    STARVING = "She looks weak with hunger. Someone feed her!",
+    WET = "A very wet, very offended cat.",
+    HOT = "Too hot to move. She has melted into a puddle of fur.",
+    BEGGING = "That look says: I have never been fed. Ever.",
+    ZOOMIES = "She's possessed! Zooming around for no reason at all.",
+}
+local STATUS_WX78 = {
+    SLEEPING = "UNIT IN LOW POWER MODE. DO NOT DISTURB.",
+    HUNGRY = "FUEL LEVEL LOW. SHE IS SCANNING MY POCKETS.",
+    STARVING = "FUEL CRITICAL. FEED THE FURRY UNIT.",
+    WET = "WATER DAMAGE DETECTED. MORALE OFFLINE.",
+    HOT = "OVERHEATED. UNIT HAS LIQUEFIED.",
+    BEGGING = "UNIT CLAIMS IT HAS NEVER BEEN FED. LIES DETECTED.",
+    ZOOMIES = "MOTOR CONTROL MALFUNCTION. UNIT RUNNING IN CIRCLES.",
+}
+local STATUS_RU = {
+    SLEEPING = "Крепко спит. Не трогать булочку.",
+    HUNGRY = "Она пристально смотрит на мои карманы.",
+    STARVING = "Она совсем ослабла от голода. Покормите её!",
+    WET = "Очень мокрая и очень обиженная кошка.",
+    HOT = "Слишком жарко. Она растеклась пушистой лужицей.",
+    BEGGING = "Этот взгляд говорит: меня никогда в жизни не кормили.",
+    ZOOMIES = "В неё что-то вселилось! Носится без всякой причины.",
+}
+local STATUS_RU_WX78 = {
+    SLEEPING = "ЮНИТ В РЕЖИМЕ ЭНЕРГОСБЕРЕЖЕНИЯ. НЕ БЕСПОКОИТЬ.",
+    HUNGRY = "УРОВЕНЬ ТОПЛИВА НИЗКИЙ. ОНА СКАНИРУЕТ МОИ КАРМАНЫ.",
+    STARVING = "ТОПЛИВО НА ИСХОДЕ. НАКОРМИТЕ ПУШИСТЫЙ ЮНИТ.",
+    WET = "ОБНАРУЖЕНО ПОВРЕЖДЕНИЕ ВОДОЙ. БОЕВОЙ ДУХ ОТКЛЮЧЁН.",
+    HOT = "ПЕРЕГРЕВ. ЮНИТ РАСПЛАВИЛСЯ.",
+    BEGGING = "ЮНИТ УТВЕРЖДАЕТ, ЧТО ЕГО НИКОГДА НЕ КОРМИЛИ. ОБНАРУЖЕНА ЛОЖЬ.",
+    ZOOMIES = "СБОЙ МОТОРИКИ. ЮНИТ БЕГАЕТ КРУГАМИ.",
+}
+
 -- Russification Pack for DST (loads earlier, priority 2023): Russian name with cases and lines, unless it runs in fonts-only mode
 local mods = GLOBAL.rawget(GLOBAL, "mods")
 local rlp = mods ~= nil and mods.RussianLanguagePack or nil
@@ -61,11 +99,17 @@ if rlp ~= nil and rlp.RegisterRussianName ~= nil
     and rlp.CurrentTranslationType ~= (rlp.TranslationTypes ~= nil and rlp.TranslationTypes.FontsOnly or nil) then
     rlp.RegisterRussianName("IRISKA", "Ириска", "she", "Ириске", "Ириску")
     DESCRIBE = DESCRIBE_RU
+    STATUS = STATUS_RU
+    STATUS_WX78 = STATUS_RU_WX78
 end
 
 for character, line in pairs(DESCRIBE) do
     if STRINGS.CHARACTERS[character] ~= nil then
-        STRINGS.CHARACTERS[character].DESCRIBE.IRISKA = line
+        local lines = { GENERIC = line }
+        for status, text in pairs(character == "WX78" and STATUS_WX78 or STATUS) do
+            lines[status] = text
+        end
+        STRINGS.CHARACTERS[character].DESCRIBE.IRISKA = lines
     end
 end
 

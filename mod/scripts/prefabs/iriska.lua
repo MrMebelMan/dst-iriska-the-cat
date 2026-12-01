@@ -57,6 +57,10 @@ local FRIGHT_RANGE = 20
 local FRIGHT_RUN_DIST = 10
 local FRIGHT_TIME = 2.5
 
+-- eyes shine in the dark: drawn unlit plus bloom at night, except while she sleeps (eyelids closed)
+local EYE_GLOW_PERIOD = 0.5
+local SLEEPING_TAG = "iriska_sleeping"
+
 local prefabs =
 {
     "poop",
@@ -354,6 +358,33 @@ local function WatchPlayer(inst, player)
     inst:ListenForEvent("opencontainer", function(player, data) OnOpenContainer(inst, player, data) end, player)
 end
 
+local function UpdateEyeGlow(inst)
+    local glow = TheWorld.state.isnight and not inst:HasTag(SLEEPING_TAG)
+    if glow == inst._eyeglow then
+        return
+    end
+    inst._eyeglow = glow
+    inst.AnimState:SetSymbolLightOverride("eye", glow and 1 or 0)
+    if glow then
+        inst.AnimState:SetSymbolBloom("eye")
+    else
+        inst.AnimState:ClearSymbolBloom("eye")
+    end
+end
+
+-- inspect line picked from DESCRIBE.IRISKA[status] (GENERIC when nil), see modmain.lua
+local function GetStatus(inst)
+    local perish = inst.components.perishable ~= nil and inst.components.perishable:GetPercent() or 1
+    return (inst._zooming and "ZOOMIES")
+        or (inst.components.sleeper:IsAsleep() and "SLEEPING")
+        or (inst._begtarget ~= nil and GetTime() < (inst._beguntil or 0) and "BEGGING")
+        or (IsWet(inst) and "WET")
+        or (IsHot() and "HOT")
+        or (perish < STARVING_PERISH_PERCENT and "STARVING")
+        or (perish < HUNGRY_PERISH_PERCENT and "HUNGRY")
+        or nil
+end
+
 local function RememberHome(inst)
     if inst.components.knownlocations:GetLocation("home") == nil then
         inst.components.knownlocations:RememberLocation("home", inst:GetPosition())
@@ -392,6 +423,8 @@ local function fn()
 
     inst:AddComponent("spawnfader")
 
+    inst:DoPeriodicTask(EYE_GLOW_PERIOD, UpdateEyeGlow, 0)
+
     inst.entity:SetPristine()
 
     if not TheWorld.ismastersim then
@@ -409,6 +442,7 @@ local function fn()
     inst.playmatetags = {"critter", "kitcoon"}
 
     inst:AddComponent("inspectable")
+    inst.components.inspectable.getstatus = GetStatus
 
     inst:AddComponent("follower")
     inst.components.follower:KeepLeaderOnAttacked()
@@ -422,6 +456,8 @@ local function fn()
     inst.components.sleeper.testperiod = GetRandomWithVariance(6, 2)
     inst.components.sleeper:SetSleepTest(ShouldSleep)
     inst.components.sleeper:SetWakeTest(ShouldWakeUp)
+    inst:ListenForEvent("gotosleep", function(inst) inst:AddTag(SLEEPING_TAG) end)
+    inst:ListenForEvent("onwakeup", function(inst) inst:RemoveTag(SLEEPING_TAG) end)
 
     inst:AddComponent("eater")
     inst.components.eater:SetDiet({ FOODGROUP.OMNI }, { FOODGROUP.OMNI })

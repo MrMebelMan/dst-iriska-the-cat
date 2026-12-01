@@ -5,7 +5,7 @@ if folder_name ~= nil and folder_name:find("%-dev$") then
 end
 description = "Iriska, a chubby fluffy cat who lives near the portal."
 author = "Iriska mod"
-version = "0.1.0"
+version = "0.2.0"
 
 api_version = 10
 dst_compatible = true

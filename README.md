@@ -17,10 +17,14 @@ What she does:
 
 ## Install
 
-The mod is not on the Steam Workshop. Every player who joins a world with Iriska needs the mod installed the same way, with the folder named `iriska`.
+**Steam Workshop (easiest):** subscribe to [Iriska The Cat](https://steamcommunity.com/sharedfiles/filedetails/?id=3848855967), then enable it in the world's Mods tab when hosting. Players who join get it automatically.
 
-1. Get the `mod` folder of this repository (download the repository as a zip and unpack it, or clone it).
-2. Copy the `mod` folder into the game's `mods` folder and rename the copy to `iriska`.
+### Manual install
+
+Without the Workshop, every player who joins a world with Iriska needs the mod installed the same way, with the folder named `iriska`.
+
+1. Download `iriska-the-cat-vX.Y.Z.zip` from [Releases](https://github.com/MrMebelMan/dst-iriska-the-cat/releases) (it contains the `iriska` folder), or take the `mod` folder of this repository and rename it to `iriska`.
+2. Put the `iriska` folder into the game's `mods` folder.
 3. Start Don't Starve Together, open **Host Game**, pick a world, go to the **Mods** tab, enable **Iriska The Cat** and start.
 
 Players who only join need step 1 and 2; the host enables the mod.

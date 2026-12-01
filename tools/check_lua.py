@@ -28,7 +28,7 @@ GAME_GLOBALS = {
     "ipairs", "math", "pairs", "require", "table",
 }  # fmt: skip
 # mod environment of modmain.lua (scripts/mods.lua CreateEnvironment + modutil.lua)
-MODENV_GLOBALS = {"AddComponentAction", "AddPrefabPostInit", "Asset", "GLOBAL", "pairs", "table"}
+MODENV_GLOBALS = {"AddComponentAction", "AddPrefabPostInit", "Asset", "GLOBAL", "pairs", "require", "table"}
 MODMAIN_SETS = {"Assets", "PrefabFiles"}
 # modinfo environment (modindex.lua InitializeModInfo)
 MODINFO_GETS = {"folder_name"}

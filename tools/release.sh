@@ -10,8 +10,8 @@ notes="${2:?usage: tools/release.sh X.Y.Z \"what changed\"}"
 [[ -z "$(git status --porcelain)" ]] || { echo "commit or stash your changes first" >&2; exit 1; }
 git rev-parse -q --verify "refs/tags/v$version" >/dev/null && { echo "tag v$version already exists" >&2; exit 1; }
 
-sed -i.bak -E "s/^version = \"[^\"]*\"/version = \"$version\"/" mod/modinfo.lua && rm mod/modinfo.lua.bak
 python3 tools/check_lua.py
+sed -i.bak -E "s/^version = \"[^\"]*\"/version = \"$version\"/" mod/modinfo.lua && rm mod/modinfo.lua.bak
 python3 tools/check_lua.py --tag "v$version"
 
 git add mod/modinfo.lua

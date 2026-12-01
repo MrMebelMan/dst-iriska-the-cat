@@ -43,4 +43,17 @@ jobs:
       - name: GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$TAG" "dist/iriska-the-cat-$TAG.zip" --verify-tag --generate-notes --title "Iriska The Cat $TAG"
+        # notes = the annotated tag's message (release.sh writes it) above GitHub's generated changelog;
+        # a re-run for an existing release updates its notes and zip
+        run: |
+          git fetch --force origin "refs/tags/$TAG:refs/tags/$TAG"
+          message=$(git tag -l --format='%(contents)' "$TAG")
+          changelog=$(gh api "repos/$GITHUB_REPOSITORY/releases/generate-notes" -f tag_name="$TAG" --jq .body)
+          printf '%s\n\n%s\n' "$message" "$changelog" > notes.md
+          zip="dist/iriska-the-cat-$TAG.zip"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release edit "$TAG" --notes-file notes.md
+            gh release upload "$TAG" "$zip" --clobber
+          else
+            gh release create "$TAG" "$zip" --verify-tag --notes-file notes.md --title "Iriska The Cat $TAG"
+          fi

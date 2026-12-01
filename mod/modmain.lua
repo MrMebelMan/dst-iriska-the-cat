@@ -97,7 +97,7 @@ local mods = GLOBAL.rawget(GLOBAL, "mods")
 local rlp = mods ~= nil and mods.RussianLanguagePack or nil
 if rlp ~= nil and rlp.RegisterRussianName ~= nil
     and rlp.CurrentTranslationType ~= (rlp.TranslationTypes ~= nil and rlp.TranslationTypes.FontsOnly or nil) then
-    rlp.RegisterRussianName("IRISKA", "Ириска", "she", "Ириске", "Ириску")
+    rlp.RegisterRussianName("IRISKA", "Ириска", "she", "Ириске", "Ириску", true) -- true: a name, keep it capitalized in actions
     DESCRIBE = DESCRIBE_RU
     STATUS = STATUS_RU
     STATUS_WX78 = STATUS_RU_WX78
